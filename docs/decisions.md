@@ -669,3 +669,11 @@ Open, found against the new principles and not changed:
 - **Done (the assistant):** `gui_kit` (colors, text, buttons, hit areas, speech), `gui_win` (the Wayland window), `gui_icons` and `gui_img` (PNG, JPEG, WebP) were moved from paconf; paconf builds with them (968 checks pass, the binaries are the same size). A program defines `app_name` (the title and id of its windows) and generates the Wayland protocol headers `gui_win.c` includes (xdg-shell, wlr-layer-shell, cursor-shape-v1, tablet-v2). Their constants moved to `tunables.h` (`UI_*`, `OK_MESSAGE_MS`, `MAX_SCALE`, `IMG_*`); paconf's `USR_PIC_MAX_BYTES` stays its own. paconf's `ui.c` is the network window, not shared, and stays. Other windowed tools (pacmenu, pacpeek, ...) have not been moved onto it yet.
 - **Not tried:** no window was opened after the move (the build and the display-free tests only).
 - **When:** 2026-11-23
+
+## 2026-11-28: `pacimage`, pictures as plain pixels with JPEG XL and AVIF
+
+- **Decided (the author), asked for pacimg:** a minimalist image viewer needs PNG, JPEG, WebP, JPEG XL and AVIF. `gui_img` has the first three and returns a cairo surface only, so a new file was added instead of widening it: `pacimage_load(path, &PacImage)` gives a malloc'd block of premultiplied ARGB32 words.
+- **Why a struct and not a cairo surface:** that memory format is the same for Wayland (`WL_SHM_FORMAT_ARGB8888`), Cairo (`CAIRO_FORMAT_ARGB32`) and Pixman (`PIXMAN_a8r8g8b8`), so one decode serves all three and the file needs no Cairo, which also lets a tool use pixman alone. Each decoder writes straight into the block (no second copy) except PNG and JPEG XL, which are premultiplied in place.
+- **Cost:** two new dependencies for a tool that uses it (libjxl, libavif). `gui_img` is not changed: its EXIF walk is repeated in `pacimage.c` (about 35 lines) rather than made to depend on both. Merging them (`gui_img` on top of `pacimage`) is left for when a tool needs both.
+- **Not done:** color profiles (sRGB assumed, so HDR or wide-gamut files look flat), animation, the AVIF `clap` crop, decoding smaller than the picture (`gui_img`'s `want`).
+- **When:** 2026-11-28

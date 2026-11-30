@@ -99,8 +99,22 @@ build/text-test: tests/text_test.c build/textlayout.o build/fontfind.o | build
 build/text-test-plain: tests/text_test.c build/textlayout-plain.o build/fontfind.o | build
 	$(CC) $(ALL_CFLAGS) $(PLAIN_CFLAGS) -DNO_I18N $(ALL_LDFLAGS) $^ -o $@ $(PLAIN_LIBS) -lm
 
-test: build/test $(if $(HAVE_TEXT),build/text-test build/text-test-plain) $(if $(HAVE_DRAW),build/textdraw-test build/textdraw-test-plain)
+# pacimage (PNG, JPEG, WebP, JPEG XL and AVIF to plain pixels) needs their libraries: built and tested where those are installed.
+IMAGE_PKGS = libpng libjpeg libwebp libjxl libavif
+HAVE_IMAGE := $(shell pkg-config --exists $(IMAGE_PKGS) 2>/dev/null && echo 1)
+IMAGE_CFLAGS := $(shell pkg-config --cflags $(IMAGE_PKGS) 2>/dev/null)
+IMAGE_LIBS := $(shell pkg-config --libs $(IMAGE_PKGS) 2>/dev/null)
+
+build/pacimage-test: tests/pacimage_test.c src/pacimage.c | build
+	$(CC) $(ALL_CFLAGS) $(IMAGE_CFLAGS) $(ALL_LDFLAGS) $^ -o $@ $(IMAGE_LIBS)
+
+test: build/test $(if $(HAVE_IMAGE),build/pacimage-test) $(if $(HAVE_TEXT),build/text-test build/text-test-plain) $(if $(HAVE_DRAW),build/textdraw-test build/textdraw-test-plain)
 	./build/test
+ifeq ($(HAVE_IMAGE),1)
+	./build/pacimage-test
+else
+	@echo "pacimage not tested: libpng, libjpeg, libwebp, libjxl or libavif not found by pkg-config"
+endif
 ifeq ($(HAVE_TEXT),1)
 	./build/text-test
 	./build/text-test-plain
@@ -119,6 +133,10 @@ sanitize:
 	mkdir -p build
 	$(CC) -g -fsanitize=address,undefined -Isrc $(SRCS) tests/test.c -o build/test-sanitize -lm
 	./build/test-sanitize
+ifeq ($(HAVE_IMAGE),1)
+	$(CC) -g -fsanitize=address,undefined -Isrc $(IMAGE_CFLAGS) src/pacimage.c tests/pacimage_test.c -o build/pacimage-test-sanitize $(IMAGE_LIBS)
+	./build/pacimage-test-sanitize
+endif
 ifeq ($(HAVE_TEXT),1)
 	$(CC) -g -fsanitize=address,undefined -Isrc $(TEXT_CFLAGS) src/textlayout.c src/fontfind.c tests/text_test.c -o build/text-test-sanitize $(TEXT_LIBS) -lm
 	./build/text-test-sanitize

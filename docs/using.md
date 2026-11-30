@@ -334,3 +334,25 @@ between words (that needs a dictionary), so a line of them breaks after the last
 of an Indic conjunct (consonant, virama, consonant) is two clusters; a line wraps as its own paragraph (bidi runs do
 not carry over to the next line). Tested with Noto Sans fonts where installed (`tests/text_test.c`); the font tests
 say what they skipped.
+
+## pacimage: a picture file as pixels
+
+```c
+PacImage img;
+if (!pacimage_load(path, &img)) { /* not a picture of those kinds, damaged, or too big */ }
+/* Cairo */  cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)img.pixels, CAIRO_FORMAT_ARGB32, img.width, img.height, img.stride);
+/* Pixman */ pixman_image_t *p = pixman_image_create_bits(PIXMAN_a8r8g8b8, img.width, img.height, img.pixels, img.stride);
+/* Wayland: WL_SHM_FORMAT_ARGB8888, the same bytes (copy them into the wl_shm buffer) */
+...
+cairo_surface_destroy(s);                /* they only look at the memory: destroy them first */
+pacimage_free(&img);
+```
+
+- PNG, JPEG, WebP, JPEG XL and AVIF, told apart by the first bytes, not the name. Needs libpng, libjpeg-turbo, libwebp, libjxl and
+  libavif (`pkg-config`): a tool that uses it links `pacimage.c` and those, and nothing else of the GUI layer.
+- The pixels are `0xAARRGGBB` words with the alpha already multiplied in, rows `stride` (= width * 4) bytes apart. Little-endian machines only
+  (a build error otherwise).
+- The orientation is applied: EXIF for JPEG, the codestream's for JPEG XL, `irot` and `imir` for AVIF. Colors are taken as sRGB (no profile).
+  An animation gives its first frame. An AVIF's clean aperture (`clap` crop) is not applied.
+- Refused (`false`, the struct untouched): not a regular file, over `PACIMAGE_FILE_MAX` (128 MiB), over `IMG_PIXELS_MAX` pixels, or damaged.
+- `gui_img` (cairo surfaces of PNG, JPEG, WebP; can decode smaller) stays for paconf's pictures; this is for a tool that shows a picture whole.
