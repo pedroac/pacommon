@@ -4,6 +4,7 @@
 #include "config_file.h"
 #include "daemon_value.h"
 #include "field.h"
+#include "fileuri.h"
 #include "fontfind.h"
 #include "language.h"
 #include "layout.h"
@@ -1591,6 +1592,40 @@ static void test_daemon_value(void) {
     CHECK(!daemon_device_key("power.battery", spaces, 2) && !daemon_device_key("usb", spaces, 2));
 }
 
+static void test_fileuri(void) {
+    char out[64];
+    CHECK(fileuri_encode("/home/me/a b.txt", out, sizeof(out)));
+    CHECK_STR(out, "file:///home/me/a%20b.txt");
+    CHECK(fileuri_encode("/x/é#?%", out, sizeof(out)));
+    CHECK_STR(out, "file:///x/%C3%A9%23%3F%25");
+    CHECK(!fileuri_encode("relative", out, sizeof(out)));
+    CHECK(!fileuri_encode("/a/long/path", out, 12));   /* does not fit */
+    const char *u = "file:///home/me/a%20b.txt\r\n";
+    CHECK(fileuri_decode(u, strlen(u), out, sizeof(out)));
+    CHECK_STR(out, "/home/me/a b.txt");
+    u = "FILE://localhost/tmp/x";
+    CHECK(fileuri_decode(u, strlen(u), out, sizeof(out)));
+    CHECK_STR(out, "/tmp/x");
+    u = "file:///x/%C3%A9";
+    CHECK(fileuri_decode(u, strlen(u), out, sizeof(out)) && strcmp(out, "/x/\xc3\xa9") == 0);
+    u = "file://otherhost/tmp/x";
+    CHECK(!fileuri_decode(u, strlen(u), out, sizeof(out)));
+    u = "http://example.com/x";
+    CHECK(!fileuri_decode(u, strlen(u), out, sizeof(out)));
+    u = "file:///a%00b";
+    CHECK(!fileuri_decode(u, strlen(u), out, sizeof(out)));   /* a NUL would cut the path */
+    u = "file:///a%0Ab";
+    CHECK(!fileuri_decode(u, strlen(u), out, sizeof(out)));   /* and a line break would make two */
+    u = "file:///a%zz";
+    CHECK(!fileuri_decode(u, strlen(u), out, sizeof(out)));
+    u = "file:///a%2";
+    CHECK(!fileuri_decode(u, strlen(u), out, sizeof(out)));
+    u = "file:///abcdef";
+    CHECK(!fileuri_decode(u, strlen(u), out, 5));
+    CHECK(fileuri_decode("file:///abc", 9, out, sizeof(out)) && strcmp(out, "/a") == 0);   /* only `len` bytes are read */
+    CHECK(!fileuri_decode("file://", 7, out, sizeof(out)));
+}
+
 int main(void) {
     snprintf(tmp, sizeof tmp, "/tmp/pacommon-test-XXXXXX");
     if (!mkdtemp(tmp)) { perror("mkdtemp"); return 2; }
@@ -1599,6 +1634,7 @@ int main(void) {
     report = fdopen(dup(STDERR_FILENO), "w");
     if (!report || !freopen("/dev/null", "w", stderr)) return 2;
 
+    test_fileuri();
     test_config_file();
     test_config_path();
     test_config_load();

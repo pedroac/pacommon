@@ -57,7 +57,7 @@ bool field_retype(Field *f, FieldTranslate translate, void *data);
 /* ---- editing keys ---- */
 
 /* Modifiers that change what a key means to a field (a set of these is FieldKeyEvent.held). */
-enum { FIELD_CTRL = 1, FIELD_ALT = 2, FIELD_LOGO = 4 };
+enum { FIELD_CTRL = 1, FIELD_ALT = 2, FIELD_LOGO = 4, FIELD_SHIFT = 8 };   /* FIELD_SHIFT only from win_held: a key's `held` never has it */
 
 /* One key press, as a tool's keyboard code has it. keysym is an X11 keysym (xkbcommon's), text
  * what the key types with compose and dead keys applied (UTF-8, may be NULL), and key and mods the

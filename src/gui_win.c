@@ -7,8 +7,10 @@
 #include "tablet-unstable-v2-client-protocol.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include "fileuri.h"
 #include "length.h"
 #include "utf8.h"
 #include <stdio.h>
@@ -62,8 +64,15 @@ struct Win {
     struct wl_data_offer *selection;   /* the clipboard */
     const char *selection_mime;        /* the kind of text it can give, NULL if none */
     uint32_t input_serial;             /* of the last key or button press: what a copy to the clipboard is made with */
-    struct wl_data_source *copy_source;   /* what this window put in the clipboard, while it is still there */
+    uint32_t button_serial;            /* of the last press of the left button: what a drag is started with */
+    struct wl_data_source *copy_source;   /* what this window put in the clipboard as text, while it is still there */
     char copy_text[WIN_COPY_MAX];
+    struct Payload *clip;              /* the files that we offered as the clipboard, while it is ours */
+    struct Payload *drag;              /* the files that we are dragging */
+    struct wl_data_offer *dnd;         /* what is being dragged over the window */
+    uint32_t dnd_serial, dnd_action;
+    double dnd_x, dnd_y;
+    bool dnd_accepted;
 
     struct xkb_context *xkb;
     struct xkb_keymap *keymap;
@@ -194,7 +203,8 @@ static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, 
 }
 
 static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
-    (void)d; (void)k; (void)serial; (void)s; (void)keys;
+    (void)k; (void)s; (void)keys;
+    ((Win *)d)->input_serial = serial;
 }
 
 static void keyboard_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
@@ -208,6 +218,14 @@ static unsigned held_mods(const Win *w) {
     if (xkb_state_mod_name_is_active(w->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) held |= FIELD_CTRL;
     if (xkb_state_mod_name_is_active(w->xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) held |= FIELD_ALT;
     if (xkb_state_mod_name_is_active(w->xkb_state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) held |= FIELD_LOGO;
+    return held;
+}
+
+/* The modifiers held now, with Shift too (FIELD_SHIFT): for a pointer click that means something else with Ctrl or Shift. */
+unsigned win_held(const Win *w) {
+    if (!w->xkb_state) return 0;
+    unsigned held = held_mods(w);
+    if (xkb_state_mod_name_is_active(w->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) held |= FIELD_SHIFT;
     return held;
 }
 
@@ -345,7 +363,8 @@ void win_set_cursor(Win *w, WinCursor cursor) {
 static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
                           wl_fixed_t y) {
     Win *w = data;
-    (void)p; (void)serial; (void)s;
+    (void)p; (void)s;
+    w->input_serial = serial;
     w->px = wl_fixed_to_double(x);
     w->py = wl_fixed_to_double(y);
     w->pointer_serial = serial;
@@ -373,6 +392,7 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
     Win *w = data;
     (void)p; (void)time;
     w->input_serial = serial;
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED && button == BTN_LEFT) w->button_serial = serial;
     if (state != WL_POINTER_BUTTON_STATE_PRESSED) {
         if (button == BTN_LEFT) w->handlers.pointer(w->data, w->px, w->py, 3);
         return;
@@ -407,64 +427,168 @@ static const struct wl_pointer_listener pointer_listener = {
     .axis_relative_direction = pointer_axis_direction,
 };
 
-/* ---- the clipboard ---- */
+/* ---- the clipboard, and drag and drop ---- */
 
 /* The kinds of text, the best first. A new offer is described by its `offer` events, before it is the selection. */
 static const char *const text_mimes[] = { "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", NULL };
+#define MIME_URIS "text/uri-list"
+#define MIME_GNOME "x-special/gnome-copied-files"   /* "copy" or "cut", then the URIs: how files are copied and cut between file managers */
 
 typedef struct {
-    int best;    /* index in text_mimes of the best kind seen, or -1 */
+    Win *win;
+    int best;       /* index in text_mimes of the best kind seen, or -1 */
+    bool uris, gnome;
 } OfferInfo;
+
+/* What is offered: the files, in each way a program may ask for them. */
+typedef struct Payload {
+    Win *win;
+    struct wl_data_source *source;
+    char *uris, *gnome, *text;
+    size_t n_uris, n_gnome, n_text;
+    bool cut;
+    struct wl_surface *icon;       /* what is shown under the pointer while dragging */
+    struct wl_buffer *icon_buffer;
+} Payload;
 
 static void offer_mime(void *data, struct wl_data_offer *offer, const char *mime) {
     (void)offer;
     OfferInfo *info = data;
     for (int i = 0; text_mimes[i]; i++)
         if (strcmp(mime, text_mimes[i]) == 0 && (info->best < 0 || i < info->best)) info->best = i;
+    if (strcmp(mime, MIME_URIS) == 0) info->uris = true;
+    if (strcmp(mime, MIME_GNOME) == 0) info->gnome = true;
 }
 
 static void offer_source_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
-static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+
+static void offer_action(void *data, struct wl_data_offer *o, uint32_t action) {
+    OfferInfo *info = data;
+    if (info->win->dnd == o) info->win->dnd_action = action;
+}
 
 static const struct wl_data_offer_listener offer_listener = {
     .offer = offer_mime, .source_actions = offer_source_actions, .action = offer_action,
 };
 
+static void offer_free(struct wl_data_offer *offer) {
+    if (!offer) return;
+    free(wl_data_offer_get_user_data(offer));
+    wl_data_offer_destroy(offer);
+}
+
+static bool offer_has_files(const struct wl_data_offer *offer) {
+    const OfferInfo *info = offer ? wl_data_offer_get_user_data((struct wl_data_offer *)offer) : NULL;
+    return info && (info->uris || info->gnome);
+}
+
 static void device_data_offer(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
-    (void)data; (void)dev;
-    OfferInfo *info = malloc(sizeof(*info));
+    (void)dev;
+    OfferInfo *info = calloc(1, sizeof(*info));
     if (!info) return;
+    info->win = data;
     info->best = -1;
     wl_data_offer_add_listener(offer, &offer_listener, info);
 }
 
+static bool has_files(const Win *w) { return w->clip != NULL || offer_has_files(w->selection); }
+
 static void device_selection(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
     Win *w = data;
     (void)dev;
-    if (w->selection) {
-        free(wl_data_offer_get_user_data(w->selection));
-        wl_data_offer_destroy(w->selection);
-    }
+    bool before = has_files(w);
+    offer_free(w->selection);
     w->selection = offer;
     w->selection_mime = NULL;
     if (offer) {
         OfferInfo *info = wl_data_offer_get_user_data(offer);
         if (info && info->best >= 0) w->selection_mime = text_mimes[info->best];
     }
+    if (before != has_files(w) && w->handlers.redraw) w->handlers.redraw(w->data);   /* a window that has a Paste button shows it */
 }
 
-/* Drag and drop is not used, but its offers have to be answered for. */
-static void device_enter(void *d, struct wl_data_device *dev, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
-                         wl_fixed_t y, struct wl_data_offer *o) {
-    (void)d; (void)dev; (void)serial; (void)s; (void)x; (void)y;
-    if (o) {
-        free(wl_data_offer_get_user_data(o));
-        wl_data_offer_destroy(o);
+/* What is dragged over the window is answered for: whether the place under the pointer takes files, and move or copy. */
+static void dnd_reply(Win *w) {
+    OfferInfo *info = w->dnd ? wl_data_offer_get_user_data(w->dnd) : NULL;
+    bool files = info && (info->uris || info->gnome);
+    bool ok = files && w->handlers.drop && w->handlers.drop(w->data, DROP_OVER, w->dnd_x, w->dnd_y, NULL, false);
+    bool v3 = wl_data_offer_get_version(w->dnd) >= 3;
+    if (ok) {
+        wl_data_offer_accept(w->dnd, w->dnd_serial, info->uris ? MIME_URIS : MIME_GNOME);
+        if (v3)   /* what is dragged from this window moves by default, and from another one copies (the keys held change it) */
+            wl_data_offer_set_actions(w->dnd, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE,
+                                      w->drag ? WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE : WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    } else {
+        wl_data_offer_accept(w->dnd, w->dnd_serial, NULL);
+        if (v3) wl_data_offer_set_actions(w->dnd, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
     }
+    w->dnd_accepted = ok;
 }
-static void device_leave(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
-static void device_motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dev; (void)t; (void)x; (void)y; }
-static void device_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+
+static void device_enter(void *data, struct wl_data_device *dev, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
+                         wl_fixed_t y, struct wl_data_offer *o) {
+    Win *w = data;
+    (void)dev; (void)s;
+    offer_free(w->dnd);
+    w->dnd = o;
+    w->dnd_serial = serial;
+    w->dnd_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+    w->dnd_x = wl_fixed_to_double(x);
+    w->dnd_y = wl_fixed_to_double(y);
+    if (o) dnd_reply(w);
+}
+
+static void device_leave(void *data, struct wl_data_device *dev) {
+    Win *w = data;
+    (void)dev;
+    if (!w->dnd) return;
+    if (w->handlers.drop) w->handlers.drop(w->data, DROP_LEAVE, 0, 0, NULL, false);
+    offer_free(w->dnd);
+    w->dnd = NULL;
+    w->dnd_accepted = false;
+}
+
+static void device_motion(void *data, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+    Win *w = data;
+    (void)dev; (void)t;
+    if (!w->dnd) return;
+    w->dnd_x = wl_fixed_to_double(x);
+    w->dnd_y = wl_fixed_to_double(y);
+    dnd_reply(w);
+}
+
+static char *read_offer(Win *w, struct wl_data_offer *offer, const char *mime, size_t *len_out);
+static char *uri_list_paths(const char *text, size_t len, bool gnome, bool *cut);
+static const char *files_mime(const OfferInfo *info) { return info->gnome ? MIME_GNOME : MIME_URIS; }
+
+static void device_drop(void *data, struct wl_data_device *dev) {
+    Win *w = data;
+    (void)dev;
+    if (!w->dnd) return;
+    struct wl_data_offer *offer = w->dnd;
+    w->dnd = NULL;
+    bool moved = w->dnd_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+    if (w->dnd_accepted && w->handlers.drop) {
+        char *paths = NULL;
+        if (w->drag) {   /* from this window: no need to ask ourselves through the compositor, which we could not answer while reading */
+            paths = strdup(w->drag->text ? w->drag->text : "");
+        } else {
+            OfferInfo *info = wl_data_offer_get_user_data(offer);
+            size_t len = 0;
+            char *raw = read_offer(w, offer, files_mime(info), &len);
+            if (raw) {
+                bool cut = false;
+                paths = uri_list_paths(raw, len, info->gnome, &cut);
+                free(raw);
+            }
+        }
+        if (paths && paths[0]) w->handlers.drop(w->data, DROP_DROP, w->dnd_x, w->dnd_y, paths, moved);
+        free(paths);
+        if (wl_data_offer_get_version(offer) >= 3 && w->dnd_action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE) wl_data_offer_finish(offer);
+    }
+    w->dnd_accepted = false;
+    offer_free(offer);
+}
 
 static const struct wl_data_device_listener device_listener = {
     .data_offer = device_data_offer, .enter = device_enter, .leave = device_leave, .motion = device_motion,
@@ -520,6 +644,77 @@ bool win_copy(Win *w, const char *text) {
     return true;
 }
 
+/* Reads what an offer gives for a kind of data. The owner is another program (or this one, handled by the callers before), so this waits for
+ * it, a second at most; the answer is at most WIN_FILES_MAX bytes. NUL-ended, in a block the caller frees, or NULL. */
+static char *read_offer(Win *w, struct wl_data_offer *offer, const char *mime, size_t *len_out) {
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) < 0) return NULL;
+    wl_data_offer_receive(offer, mime, fds[1]);
+    close(fds[1]);
+    wl_display_flush(w->display);
+    size_t cap = 4096, len = 0;
+    char *buf = malloc(cap);   /* the size of a list of files is only known when it has been read */
+    bool ok = buf != NULL;
+    while (ok) {
+        if (len + 1 >= cap) {
+            if (cap >= WIN_FILES_MAX) { ok = false; break; }
+            char *bigger = realloc(buf, cap * 2);
+            if (!bigger) { ok = false; break; }
+            buf = bigger;
+            cap *= 2;
+        }
+        struct pollfd p = { .fd = fds[0], .events = POLLIN };
+        int r = poll(&p, 1, 1000);
+        if (r <= 0) { ok = false; break; }   /* the owner did not answer */
+        ssize_t n = read(fds[0], buf + len, cap - 1 - len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        len += (size_t)n;
+    }
+    close(fds[0]);
+    if (!ok) {
+        free(buf);
+        return NULL;
+    }
+    buf[len] = '\0';
+    if (len_out) *len_out = len;
+    return buf;
+}
+
+/* The paths of a list of URIs, one on each line ("\n" after each): those that are files on this computer. The list that file managers copy
+ * with has "copy" or "cut" as its first line (gnome). NULL when out of memory; "" when none is a file. */
+static char *uri_list_paths(const char *text, size_t len, bool gnome, bool *cut) {
+    char *out = malloc(len + 2);   /* a path is never longer than its URI */
+    if (!out) return NULL;
+    size_t n = 0;
+    bool first = true;
+    for (size_t i = 0; i < len;) {
+        const char *line = text + i;
+        const char *nl = memchr(line, '\n', len - i);
+        size_t l = nl ? (size_t)(nl - line) : len - i;
+        i += l + (nl ? 1 : 0);
+        while (l > 0 && (line[l - 1] == '\r' || line[l - 1] == ' ')) l--;
+        if (gnome && first) {
+            first = false;
+            if (l == 3 && memcmp(line, "cut", 3) == 0) {
+                if (cut) *cut = true;
+                continue;
+            }
+            if (l == 4 && memcmp(line, "copy", 4) == 0) continue;
+        }
+        if (l == 0 || line[0] == '#') continue;
+        char path[PATH_MAX];
+        if (!fileuri_decode(line, l, path, sizeof(path))) continue;
+        size_t pl = strlen(path);
+        if (n + pl + 2 > len + 2) continue;
+        memcpy(out + n, path, pl);
+        n += pl;
+        out[n++] = '\n';
+    }
+    out[n] = '\0';
+    return out;
+}
+
 bool win_paste(Win *w, char *out, size_t size) {
     if (!w->selection || !w->selection_mime || size < 2) return false;
     int fds[2];
@@ -559,6 +754,206 @@ bool win_paste(Win *w, char *out, size_t size) {
     explicit_bzero(raw, sizeof(raw));
     return ok;
 }
+
+static void payload_free(Payload *p) {
+    if (!p) return;
+    if (p->source) wl_data_source_destroy(p->source);
+    if (p->icon) wl_surface_destroy(p->icon);
+    if (p->icon_buffer) wl_buffer_destroy(p->icon_buffer);
+    free(p->uris);
+    free(p->gnome);
+    free(p->text);
+    free(p);
+}
+
+static bool write_all(int fd, const char *data, size_t n) {
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);   /* a reader that stops reading does not stop us */
+    size_t done = 0;
+    while (done < n) {
+        ssize_t w = write(fd, data + done, n - done);
+        if (w > 0) { done += (size_t)w; continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd p = { .fd = fd, .events = POLLOUT };
+            if (poll(&p, 1, 1000) > 0) continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+static void payload_send(void *data, struct wl_data_source *src, const char *mime, int32_t fd) {
+    Payload *p = data;
+    (void)src;
+    const char *text = NULL;
+    size_t n = 0;
+    if (strcmp(mime, MIME_URIS) == 0) { text = p->uris; n = p->n_uris; }
+    else if (strcmp(mime, MIME_GNOME) == 0) { text = p->gnome; n = p->n_gnome; }
+    else for (int i = 0; text_mimes[i]; i++)
+        if (strcmp(mime, text_mimes[i]) == 0) { text = p->text; n = p->n_text; }
+    if (text) write_all(fd, text, n);
+    close(fd);
+}
+
+/* Taken over by another selection, or the drag ended (dropped and done, or let go where nothing takes it): what was offered goes. */
+static void payload_ended(void *data, struct wl_data_source *src) {
+    Payload *p = data;
+    (void)src;
+    if (p->win->clip == p) p->win->clip = NULL;
+    if (p->win->drag == p) p->win->drag = NULL;
+    payload_free(p);
+}
+
+static void payload_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
+static void payload_performed(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void payload_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
+
+static const struct wl_data_source_listener payload_listener = {
+    .target = payload_target, .send = payload_send, .cancelled = payload_ended, .dnd_drop_performed = payload_performed,
+    .dnd_finished = payload_ended, .action = payload_action,
+};
+
+static bool grow_append(char **buf, size_t *len, size_t *cap, const char *text, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t c = *cap ? *cap : 1024;
+        while (c < *len + n + 1) c *= 2;
+        char *b = realloc(*buf, c);
+        if (!b) return false;
+        *buf = b;
+        *cap = c;
+    }
+    memcpy(*buf + *len, text, n);
+    *len += n;
+    (*buf)[*len] = '\0';
+    return true;
+}
+
+/* The three texts of a list of paths. Paths that are not absolute, or that have a line break in them (which a list of lines cannot hold in
+ * text), are left out. None left, or more than WIN_FILES_MAX bytes: NULL. */
+static Payload *payload_build(Win *w, const char *const *paths, size_t n, bool cut) {
+    Payload *p = calloc(1, sizeof(*p));
+    if (!p) return NULL;
+    p->win = w;
+    p->cut = cut;
+    size_t cu = 0, cg = 0, ct = 0, count = 0;
+    bool ok = grow_append(&p->gnome, &p->n_gnome, &cg, cut ? "cut" : "copy", cut ? 3 : 4);
+    (void)cu; (void)ct;
+    size_t cap_u = 0, cap_t = 0;
+    for (size_t i = 0; ok && i < n; i++) {
+        const char *path = paths[i];
+        char uri[3 * PATH_MAX + 16];
+        if (path[0] != '/' || strpbrk(path, "\n\r") || !fileuri_encode(path, uri, sizeof(uri))) continue;
+        size_t ul = strlen(uri), pl = strlen(path);
+        ok = grow_append(&p->uris, &p->n_uris, &cap_u, uri, ul) && grow_append(&p->uris, &p->n_uris, &cap_u, "\r\n", 2) &&
+             grow_append(&p->gnome, &p->n_gnome, &cg, "\n", 1) && grow_append(&p->gnome, &p->n_gnome, &cg, uri, ul) &&
+             grow_append(&p->text, &p->n_text, &cap_t, path, pl) && grow_append(&p->text, &p->n_text, &cap_t, "\n", 1);
+        count++;
+        if (p->n_uris + p->n_gnome + p->n_text > WIN_FILES_MAX) ok = false;
+    }
+    if (!ok || count == 0) {
+        payload_free(p);
+        return NULL;
+    }
+    return p;
+}
+
+static struct wl_data_source *source_make(Win *w, Payload *p, bool drag) {
+    struct wl_data_source *src = wl_data_device_manager_create_data_source(w->data_manager);
+    if (!src) return NULL;
+    wl_data_source_add_listener(src, &payload_listener, p);
+    wl_data_source_offer(src, MIME_URIS);
+    if (!drag) wl_data_source_offer(src, MIME_GNOME);
+    wl_data_source_offer(src, text_mimes[0]);
+    wl_data_source_offer(src, text_mimes[1]);
+    return src;
+}
+
+bool win_copy_files(Win *w, const char *const *paths, size_t n, bool cut) {
+    if (!w->data_device || !w->data_manager || n == 0) return false;
+    Payload *p = payload_build(w, paths, n, cut);
+    if (!p) return false;
+    p->source = source_make(w, p, false);
+    if (!p->source) {
+        payload_free(p);
+        return false;
+    }
+    wl_data_device_set_selection(w->data_device, p->source, w->input_serial);   /* the one that was ours is told it is not, and goes */
+    w->clip = p;
+    wl_display_flush(w->display);
+    return true;
+}
+
+void win_clear_clipboard(Win *w) {
+    Payload *p = w->clip;
+    if (!p) return;
+    w->clip = NULL;
+    wl_data_device_set_selection(w->data_device, NULL, w->input_serial);
+    payload_free(p);
+    wl_display_flush(w->display);
+}
+
+bool win_clipboard_has_files(const Win *w) { return has_files(w); }
+
+char *win_paste_files(Win *w, bool *cut) {
+    if (cut) *cut = false;
+    if (w->clip) {   /* ours: no need to ask the compositor, which we could not answer while we wait */
+        if (cut) *cut = w->clip->cut;
+        return strdup(w->clip->text ? w->clip->text : "");
+    }
+    if (!w->selection || !offer_has_files(w->selection)) return NULL;
+    OfferInfo *info = wl_data_offer_get_user_data(w->selection);
+    size_t len = 0;
+    char *raw = read_offer(w, w->selection, files_mime(info), &len);
+    if (!raw) return NULL;
+    char *paths = uri_list_paths(raw, len, info->gnome, cut);
+    free(raw);
+    return paths;
+}
+
+/* The picture under the pointer while dragging: its pixels in a buffer of their own. */
+static bool icon_make(Win *w, Payload *p, cairo_surface_t *icon) {
+    if (!icon || cairo_surface_get_type(icon) != CAIRO_SURFACE_TYPE_IMAGE || cairo_image_surface_get_format(icon) != CAIRO_FORMAT_ARGB32) return false;
+    int iw = cairo_image_surface_get_width(icon), ih = cairo_image_surface_get_height(icon), stride = cairo_image_surface_get_stride(icon);
+    if (iw < 1 || ih < 1 || iw > 1024 || ih > 1024) return false;
+    size_t size = (size_t)stride * (size_t)ih;
+    int fd = memfd_create(app_name, MFD_CLOEXEC);
+    if (fd < 0) return false;
+    if (ftruncate(fd, (off_t)size) < 0) { close(fd); return false; }
+    void *mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mem == MAP_FAILED) { close(fd); return false; }
+    cairo_surface_flush(icon);
+    memcpy(mem, cairo_image_surface_get_data(icon), size);
+    munmap(mem, size);
+    struct wl_shm_pool *pool = wl_shm_create_pool(w->shm, fd, (int32_t)size);
+    close(fd);
+    p->icon_buffer = wl_shm_pool_create_buffer(pool, 0, iw, ih, stride, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    p->icon = wl_compositor_create_surface(w->compositor);
+    wl_surface_attach(p->icon, p->icon_buffer, 0, 0);
+    wl_surface_commit(p->icon);
+    return true;
+}
+
+bool win_drag_files(Win *w, const char *const *paths, size_t n, cairo_surface_t *icon) {
+    if (!w->data_device || !w->data_manager || w->drag || w->button_serial == 0 || n == 0) return false;
+    Payload *p = payload_build(w, paths, n, false);
+    if (!p) return false;
+    p->source = source_make(w, p, true);
+    if (!p->source) {
+        payload_free(p);
+        return false;
+    }
+    if (wl_data_source_get_version(p->source) >= 3)
+        wl_data_source_set_actions(p->source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
+    icon_make(w, p, icon);   /* without one the compositor shows its own */
+    wl_data_device_start_drag(w->data_device, p->source, w->surface, p->icon, w->button_serial);
+    w->drag = p;
+    w->button_serial = 0;    /* one drag for each press */
+    wl_display_flush(w->display);
+    return true;
+}
+
+bool win_dragging(const Win *w) { return w->drag != NULL; }
 
 /* ---- the pen: the tablet protocol, for a window that shows what the pen does ---- */
 
@@ -914,11 +1309,11 @@ void win_destroy(Win *w) {
     if (w->cursor_device) wp_cursor_shape_device_v1_destroy(w->cursor_device);
     if (w->cursor_manager) wp_cursor_shape_manager_v1_destroy(w->cursor_manager);
     if (w->pointer) wl_pointer_release(w->pointer);
-    if (w->selection) {
-        free(wl_data_offer_get_user_data(w->selection));
-        wl_data_offer_destroy(w->selection);
-    }
+    offer_free(w->selection);
+    offer_free(w->dnd);
     if (w->copy_source) wl_data_source_destroy(w->copy_source);
+    payload_free(w->clip);   /* a source that is gone cannot be asked for its data: the others' paste then finds nothing */
+    payload_free(w->drag);
     if (w->data_device) wl_data_device_release(w->data_device);
     if (w->data_manager) wl_data_device_manager_destroy(w->data_manager);
     if (w->xkb_state) xkb_state_unref(w->xkb_state);
