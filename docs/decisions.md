@@ -669,3 +669,14 @@ Open, found against the new principles and not changed:
 - **Done (the assistant):** `gui_kit` (colors, text, buttons, hit areas, speech), `gui_win` (the Wayland window), `gui_icons` and `gui_img` (PNG, JPEG, WebP) were moved from paconf; paconf builds with them (968 checks pass, the binaries are the same size). A program defines `app_name` (the title and id of its windows) and generates the Wayland protocol headers `gui_win.c` includes (xdg-shell, wlr-layer-shell, cursor-shape-v1, tablet-v2). Their constants moved to `tunables.h` (`UI_*`, `OK_MESSAGE_MS`, `MAX_SCALE`, `IMG_*`); paconf's `USR_PIC_MAX_BYTES` stays its own. paconf's `ui.c` is the network window, not shared, and stays. Other windowed tools (pacmenu, pacpeek, ...) have not been moved onto it yet.
 - **Not tried:** no window was opened after the move (the build and the display-free tests only).
 - **When:** 2026-11-23
+
+## 2026-11-30: a surface over the whole screen, a click-through one, and `cmdjob` stops passing blocked signals on
+
+- **Done (for pacrec, a screen recorder):** `gui_win` has `win_create_overlay` (a layer surface in the OVERLAY layer, on a screen chosen by name, filling it with an exclusive zone of -1, or placed by anchor and margin like `win_create`'s; with or without the keyboard), `win_set_input(w, false)` (an empty input region: the pointer goes through it) and `WIN_CURSOR_CROSSHAIR`. `win_create` is the same as before (`create` with no overlay).
+- **Why:** a recorder darkens what is not recorded and lets a person choose over it; a small window must stay above full-screen windows. Neither fits the TOP layer pop-up the settings windows are. The screen is chosen by name because each connection numbers the screens in its own order.
+- **Not in `gui_win`:** the position of a screen. `wl_output` says 0, 0 in wlroots; xdg-output does say it, and pacrec asks that on its own connection (`screens.c`) so that no other tool has a new protocol to generate. If a second tool needs it, it moves here.
+- **Done:** `job_start` (`cmdjob.c`) starts the command with an empty signal mask. A caller that blocks SIGINT and SIGTERM to catch them while it waits (as paconf's and pacrec's loops do) had passed the block to its children, so a command could not be interrupted by them. paconf never noticed because it kills its `parec` with SIGKILL; pacrec stops `wf-recorder` and `ffmpeg` with SIGINT, which they need to finish their files. Test: pacrec's `tests/test.c` (`test_signal_mask`).
+- **Done:** `protocol/pac-window-workspaces-v1.xml`, version 3: `get_geometry` and `geometry` (the box of a window in the compositor's space and its place in the stack). Copied to pacland's `pacommon/`, where it is implemented. pacbar uses version 2 and is not changed.
+- **Not tried:** more than one overlay in a compositor other than pacland; a screen that is scaled or rotated.
+- **When:** 2026-11-30
+

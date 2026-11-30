@@ -46,12 +46,24 @@ typedef struct {
 typedef struct Win Win;
 
 /* The shape of the pointer over the window: the compositor draws it (cursor-shape-v1; unchanged without it). */
-typedef enum { WIN_CURSOR_DEFAULT, WIN_CURSOR_POINTER, WIN_CURSOR_TEXT, WIN_CURSOR_GRAB, WIN_CURSOR_GRABBING } WinCursor;
+typedef enum { WIN_CURSOR_DEFAULT, WIN_CURSOR_POINTER, WIN_CURSOR_TEXT, WIN_CURSOR_GRAB, WIN_CURSOR_GRABBING, WIN_CURSOR_CROSSHAIR } WinCursor;
 void win_set_cursor(Win *w, WinCursor cursor);
 
 /* width and height are the design size, which handlers->scale multiplies. A height of 0 is as tall as the screen. */
 /* True for a normal window (the compositor draws its frame; it needs no close button or round corners of its own). */
 bool win_toplevel(const Win *w);
+
+/* A layer surface above everything, on the output called `output` (as win_output_name says; NULL, or one that is not there: where the
+ * compositor chooses). fill: it covers the whole output (width and height
+ * are then ignored: the compositor gives them), else it is placed by anchor and margin as win_create's. keyboard: it takes the keyboard. */
+typedef struct {
+    const char *output;
+    bool fill;
+    bool keyboard;
+} WinOverlay;
+Win *win_create_overlay(int width, int height, Anchor anchor, int margin, const WinOverlay *overlay, const WinHandlers *handlers, void *data);
+/* false: the pointer goes through the window to what is under it (and it takes no click). */
+void win_set_input(Win *w, bool takes_input);
 Win *win_create(int width, int height, Anchor anchor, int margin, bool toplevel, const WinHandlers *handlers, void *data);
 void win_destroy(Win *w);
 
@@ -68,6 +80,10 @@ void win_repeat(Win *w);
  * written to out. False if there is none, it is not text, it does not fit, or its owner does not answer
  * (which is waited for half a second at most). Wipe out when done: it may be a password. */
 bool win_paste(Win *w, char *out, size_t size);
+/* Puts text (shorter than WIN_COPY_MAX) in the clipboard, where it stays after the window ends only as long as this window is open (there is no
+ * clipboard manager here). It must be done in answer to a key or a click: the compositor refuses it otherwise. False if it cannot be. */
+#define WIN_COPY_MAX 1024
+bool win_copy(Win *w, const char *text);
 
 /* The evdev code of the key sent last and the xkb modifiers then, and what a key types with them in the layout in use
  * now (for text that is typed again after the layout changed; false if it types nothing). */

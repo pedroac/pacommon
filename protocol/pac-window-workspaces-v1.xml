@@ -4,14 +4,14 @@
     The pac tools. Private to them: pacland implements it, pacbar uses it.
   </copyright>
 
-  <description summary="the workspaces and the process of a window, and moving it">
+  <description summary="the workspaces, the process and the place of a window, and moving it">
     Adds to a zwlr_foreign_toplevel_handle_v1 what that protocol lacks: the workspaces the window
-    belongs to, the process it belongs to, and a request to move it to another. The window's title, app id and output stay in
+    belongs to, the process it belongs to, where it is on the screen, and a request to move it to another. The window's title, app id and output stay in
     the foreign toplevel protocol. A panel showing the windows of each workspace uses this to place
     them and to let the user drag one to another workspace.
   </description>
 
-  <interface name="pac_window_workspaces_v1" version="2">
+  <interface name="pac_window_workspaces_v1" version="3">
     <description summary="creates window objects"/>
 
     <enum name="error">
@@ -30,7 +30,7 @@
     </request>
   </interface>
 
-  <interface name="pac_window_workspaces_window_v1" version="2">
+  <interface name="pac_window_workspaces_window_v1" version="3">
     <description summary="the workspaces of one window"/>
 
     <enum name="error">
@@ -64,6 +64,28 @@
         it says which program, not which window; the program's helper processes have other ids.
       </description>
       <arg name="pid" type="uint"/>
+    </event>
+
+    <request name="get_geometry" since="3">
+      <description summary="ask where the window is">
+        The compositor answers with one geometry event, now: it does not tell when the window moves, so a
+        client that wants to follow it asks again. A closed window is answered with a window that is not shown.
+      </description>
+    </request>
+
+    <event name="geometry" since="3">
+      <description summary="where the window is on the screen">
+        The answer to get_geometry. x and y are the top left corner of the window with its border and title
+        bar, in the compositor's space (logical pixels, the same space as the position of the outputs), and
+        width and height its size. A window that is not shown (on a workspace that is not in view,
+        minimized, or closed) has width and height 0. stack is its place among the windows that are shown, in
+        the order they are drawn: 0 is the one on top.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="stack" type="uint"/>
     </event>
   </interface>
 </protocol>

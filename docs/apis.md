@@ -96,6 +96,18 @@ one is a missing feature, said once.
 | `pw-play`, `paplay` | pacreact | playing sounds | https://www.pipewire.org/ |
 | `wpctl` | pacpeek | volumes | https://www.pipewire.org/ |
 | `makoctl`, `dunstctl` | pacpeek | counting notifications | https://gitlab.freedesktop.org/emersion/mako |
+| `wf-recorder` (0.6) | pacrec | recording the screen, or a part of it, into a file (wlr-screencopy), stopped with SIGINT | `wf-recorder --help`, https://github.com/ammen99/wf-recorder |
+| `ffmpeg` (9.1) | pacrec | listening to PipeWire/PulseAudio (`-f pulse -i @DEFAULT_MONITOR@`, `@DEFAULT_SOURCE@`, `amix`) and putting the picture and the sound together | https://ffmpeg.org/ffmpeg.html |
+| `parec` | paconf, pacrec | the level of a sound: raw samples of a source (`--device=@DEFAULT_MONITOR@`) | https://www.freedesktop.org/wiki/Software/PulseAudio/ |
+
+## Protocols pacrec uses besides the ones above
+
+| Protocol | For | Documentation |
+| --- | --- | --- |
+| `xdg-output-unstable-v1` (v2) | where each screen is in the compositor's space (`logical_position`): wlroots' `wl_output` says 0, 0 | https://wayland.app/protocols/xdg-output-unstable-v1 |
+| `wlr-foreign-toplevel-management-unstable-v1` (v3) | the windows that exist and their titles | https://wayland.app/protocols/wlr-foreign-toplevel-management-unstable-v1 |
+| `pac-window-workspaces-v1` (v3) | where a window is and what is above it: `protocol/pac-window-workspaces-v1.xml` | the file, and pacland's `docs/decisions.md` |
+| StatusNotifierItem (D-Bus, sd-bus) | the icon in the tray: https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/ (pacbar is the host) | `/usr/include/systemd/sd-bus.h`, `man sd_bus_add_object_vtable` |
 
 ## Specifications
 

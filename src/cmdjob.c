@@ -81,8 +81,16 @@ bool job_start(Job *j, char *const argv[], const char *input, bool want_err, lon
     if (input) posix_spawn_file_actions_adddup2(&fa, in[0], 0);
     else posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
 
+    /* A caller that blocks SIGINT or SIGTERM to catch them while it waits would pass the block on: the command must be stopped by them. */
+    posix_spawnattr_t attr;
+    sigset_t none;
+    sigemptyset(&none);
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setsigmask(&attr, &none);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
     pid_t pid;
-    int rc = posix_spawnp(&pid, argv[0], &fa, NULL, argv, c_env);
+    int rc = posix_spawnp(&pid, argv[0], &fa, &attr, argv, c_env);
+    posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&fa);
     close(out[1]);
     if (input) {
