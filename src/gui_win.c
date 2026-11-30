@@ -85,7 +85,7 @@ struct Win {
     int margin;
     int width, height;     /* logical */
     int scale;
-    bool configured, running;
+    bool configured, running, fullscreen;
     double px, py;         /* the pointer */
     uint32_t last_key, last_mods;   /* the key that was sent last, and the modifiers then */
 
@@ -160,7 +160,10 @@ static const struct xdg_surface_listener xsurface_listener = { .configure = xsur
 
 static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t width, int32_t height, struct wl_array *states) {
     Win *w = data;
-    (void)t; (void)states;
+    (void)t;
+    w->fullscreen = false;
+    const uint32_t *st;
+    wl_array_for_each(st, states) if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) w->fullscreen = true;
     if (width > 0) w->width = width;     /* 0: the window's own size */
     if (height > 0) w->height = height;
 }
@@ -1391,6 +1394,13 @@ bool win_running(const Win *w) { return w->running; }
 void win_close(Win *w) { w->running = false; }
 bool win_ready(const Win *w) { return w->configured; }
 bool win_toplevel(const Win *w) { return w->toplevel != NULL; }
+bool win_pointer_in(const Win *w) { return w->pointer_in; }
+bool win_fullscreen(const Win *w) { return w->fullscreen; }
+void win_set_fullscreen(Win *w, bool on) {
+    if (!w->toplevel) return;
+    if (on) xdg_toplevel_set_fullscreen(w->toplevel, NULL);
+    else xdg_toplevel_unset_fullscreen(w->toplevel);
+}
 int win_width(const Win *w) { return w->width; }
 int win_height(const Win *w) { return w->height; }
 

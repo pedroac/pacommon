@@ -221,6 +221,10 @@
 #ifndef IMG_FILE_MAX
 #define IMG_FILE_MAX (12 * 1024 * 1024)
 #endif
+/* The biggest picture file pacimage_load reads, in bytes (a photo to look at, not a thumbnail: more than IMG_FILE_MAX). */
+#ifndef PACIMAGE_FILE_MAX
+#define PACIMAGE_FILE_MAX (128 * 1024 * 1024)
+#endif
 
 _Static_assert(PAC_CONFIG_MAX_LINE >= 63 && PAC_CONFIG_MAX_LINE < PAC_CONFIG_MAX_SIZE,
                "PAC_CONFIG_MAX_LINE must hold a setting and be smaller than a file");

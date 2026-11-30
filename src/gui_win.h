@@ -122,6 +122,12 @@ const char *win_output_name(const Win *w, int index);
 /* What the keymap the compositor sent names the layout in use ("Portuguese"), "" if it is not known yet. */
 const char *win_layout_name(const Win *w);
 
+/* The pointer is over the window now. */
+bool win_pointer_in(const Win *w);
+/* A normal window only: whether it fills the screen (as the compositor last said), and asking for it to (or to stop). */
+bool win_fullscreen(const Win *w);
+void win_set_fullscreen(Win *w, bool on);
+
 /* The modifiers held now (FIELD_CTRL, FIELD_ALT, FIELD_LOGO and FIELD_SHIFT), for a click. */
 unsigned win_held(const Win *w);
 

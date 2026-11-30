@@ -56,6 +56,11 @@ stable (or staging) and which compositors have it before depending on it.
 | FreeType | font files | 2.15.0 | https://freetype.org/freetype2/docs/reference/index.html |
 | HarfBuzz | shaping text (translated builds): `textlayout.c` uses `hb_ft_face_create_referenced`, `hb_buffer_*`, `hb_shape` and `hb_unicode_general_category` / `hb_unicode_script` | 14.6.0 | https://harfbuzz.github.io/ (`/usr/include/harfbuzz/hb-ft.h`) |
 | FriBidi | right-to-left text (translated builds): `textlayout.c` uses `fribidi_get_bidi_types`, `fribidi_get_bracket_types`, `fribidi_get_par_direction`, `fribidi_get_par_embedding_levels_ex` | 1.0.17 | https://github.com/fribidi/fribidi (`/usr/include/fribidi/fribidi-bidi.h`) |
+| libpng | `pacimage.c`: the simplified API (`png_image_begin_read_from_memory`, `png_image_finish_read` into `PNG_FORMAT_BGRA`) | 1.6.59 | http://www.libpng.org/pub/png/libpng-manual.txt (`/usr/include/libpng16/png.h`) |
+| libjpeg-turbo | `pacimage.c`, `gui_img.c`: `jpeg_mem_src`, `JCS_EXT_BGRX` output | 3.2.1 | `/usr/include/jpeglib.h`, https://libjpeg-turbo.org/ |
+| libwebp | `pacimage.c`, `gui_img.c`: `WebPDecode` into external memory, `MODE_bgrA` | 1.6.0 | `/usr/include/webp/decode.h` |
+| libjxl | `pacimage.c`: `JxlDecoder` events `BASIC_INFO` and `FULL_IMAGE`, one frame, `JxlDecoderSetKeepOrientation` | 0.13.0 | `/usr/include/jxl/decode.h`, https://libjxl.readthedocs.io/ |
+| libavif | `pacimage.c`: `avifDecoder` over memory, `avifImageYUVToRGB` into `AVIF_RGB_FORMAT_BGRA` (premultiplied), `irot` and `imir` | 1.4.2 | `/usr/include/avif/avif.h`, https://github.com/AOMediaCodec/libavif |
 | xkbcommon | keyboard layouts | not checked | https://xkbcommon.org/doc/current/ |
 | xkeyboard-config | `layout.c` reads its rules list (`/usr/share/X11/xkb/rules/evdev.lst`, or under `xkeyboard-config-2`) and its translations (gettext domains `xkeyboard-config-2` and `xkeyboard-config`) | 2.48 | https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config |
 | PAM (libpam) | paclock's login | 1.7.3 | `/usr/include/security/pam_appl.h`, `man pam_start`, https://linux-pam.org/ |
