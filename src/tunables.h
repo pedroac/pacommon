@@ -147,6 +147,11 @@
 #define PAC_TEXTINPUT_TEXT_MAX 1024
 #endif
 
+/* The most bytes of a list of files that the clipboard or a drop carries, either way (a thousand paths of a hundred bytes are 100 KB). */
+#ifndef WIN_FILES_MAX
+#define WIN_FILES_MAX 262144
+#endif
+
 /* Bytes in a Field, ending included, and so at most FIELD_MAX - 1 characters of a password. */
 #ifndef FIELD_MAX
 #define FIELD_MAX 512
@@ -215,6 +220,10 @@
 /* The biggest picture file gui_img decodes, in bytes. */
 #ifndef IMG_FILE_MAX
 #define IMG_FILE_MAX (12 * 1024 * 1024)
+#endif
+/* The biggest picture file pacimage_load reads, in bytes (a photo to look at, not a thumbnail: more than IMG_FILE_MAX). */
+#ifndef PACIMAGE_FILE_MAX
+#define PACIMAGE_FILE_MAX (128 * 1024 * 1024)
 #endif
 
 _Static_assert(PAC_CONFIG_MAX_LINE >= 63 && PAC_CONFIG_MAX_LINE < PAC_CONFIG_MAX_SIZE,

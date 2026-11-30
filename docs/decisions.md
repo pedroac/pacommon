@@ -674,3 +674,10 @@ Open, found against the new principles and not changed:
 
 - **Done (the assistant):** `gui_win` has `win_pointer_in` (the pointer is over the window now: a controls bar that shows on hover has to know when the pointer left, and `WinHandlers.pointer` has no event for that, so a new button code would have changed what every tool receives), `win_fullscreen` (what the compositor's last configure said) and `win_set_fullscreen` (a normal window only). `gui_icons` has `icon_volume`, the speaker with its waves by level 0 to 3, so that a volume reads as it does in pacbar and pacreact. Untested by pacommon's own tests, which need no display: they are exercised by pacvideo on a Wayland session.
 
+## 2026-11-28: `pacimage`, pictures as plain pixels with JPEG XL and AVIF
+
+- **Decided (the author), asked for pacimg:** a minimalist image viewer needs PNG, JPEG, WebP, JPEG XL and AVIF. `gui_img` has the first three and returns a cairo surface only, so a new file was added instead of widening it: `pacimage_load(path, &PacImage)` gives a malloc'd block of premultiplied ARGB32 words.
+- **Why a struct and not a cairo surface:** that memory format is the same for Wayland (`WL_SHM_FORMAT_ARGB8888`), Cairo (`CAIRO_FORMAT_ARGB32`) and Pixman (`PIXMAN_a8r8g8b8`), so one decode serves all three and the file needs no Cairo, which also lets a tool use pixman alone. Each decoder writes straight into the block (no second copy) except PNG and JPEG XL, which are premultiplied in place.
+- **Cost:** two new dependencies for a tool that uses it (libjxl, libavif). `gui_img` is not changed: its EXIF walk is repeated in `pacimage.c` (about 35 lines) rather than made to depend on both. Merging them (`gui_img` on top of `pacimage`) is left for when a tool needs both.
+- **Not done:** color profiles (sRGB assumed, so HDR or wide-gamut files look flat), animation, the AVIF `clap` crop, decoding smaller than the picture (`gui_img`'s `want`).
+- **When:** 2026-11-28
