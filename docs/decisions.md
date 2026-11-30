@@ -669,3 +669,8 @@ Open, found against the new principles and not changed:
 - **Done (the assistant):** `gui_kit` (colors, text, buttons, hit areas, speech), `gui_win` (the Wayland window), `gui_icons` and `gui_img` (PNG, JPEG, WebP) were moved from paconf; paconf builds with them (968 checks pass, the binaries are the same size). A program defines `app_name` (the title and id of its windows) and generates the Wayland protocol headers `gui_win.c` includes (xdg-shell, wlr-layer-shell, cursor-shape-v1, tablet-v2). Their constants moved to `tunables.h` (`UI_*`, `OK_MESSAGE_MS`, `MAX_SCALE`, `IMG_*`); paconf's `USR_PIC_MAX_BYTES` stays its own. paconf's `ui.c` is the network window, not shared, and stays. Other windowed tools (pacmenu, pacpeek, ...) have not been moved onto it yet.
 - **Not tried:** no window was opened after the move (the build and the display-free tests only).
 - **When:** 2026-11-23
+
+## gui_win and gui_icons: what a video player needed (pacvideo)
+
+- **Done (the assistant):** `gui_win` has `win_pointer_in` (the pointer is over the window now: a controls bar that shows on hover has to know when the pointer left, and `WinHandlers.pointer` has no event for that, so a new button code would have changed what every tool receives), `win_fullscreen` (what the compositor's last configure said) and `win_set_fullscreen` (a normal window only). `gui_icons` has `icon_volume`, the speaker with its waves by level 0 to 3, so that a volume reads as it does in pacbar and pacreact. Untested by pacommon's own tests, which need no display: they are exercised by pacvideo on a Wayland session.
+

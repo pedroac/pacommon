@@ -40,6 +40,26 @@ void icon_speaker(cairo_t *cr, double cx, double cy, double size, bool off, PacC
     }
 }
 
+void icon_volume(cairo_t *cr, double cx, double cy, double size, int level, PacColor c) {
+    if (level <= 0) { icon_speaker(cr, cx, cy, size, true, c); return; }
+    double s = size / 24;
+    icon_color(cr, c, 1);
+    cairo_move_to(cr, cx - 10 * s, cy - 4 * s);
+    cairo_line_to(cr, cx - 5 * s, cy - 4 * s);
+    cairo_line_to(cr, cx + 1 * s, cy - 10 * s);
+    cairo_line_to(cr, cx + 1 * s, cy + 10 * s);
+    cairo_line_to(cr, cx - 5 * s, cy + 4 * s);
+    cairo_line_to(cr, cx - 10 * s, cy + 4 * s);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+    cairo_set_line_width(cr, 2.2 * s);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    for (int i = 1; i < level && i <= 2; i++) {
+        cairo_arc(cr, cx + 1 * s, cy, 5 * s * i, -M_PI * 0.28, M_PI * 0.28);
+        cairo_stroke(cr);
+    }
+}
+
 void icon_mic(cairo_t *cr, double cx, double cy, double size, bool off, PacColor c) {
     double s = size / 24;
     icon_color(cr, c, 1);
