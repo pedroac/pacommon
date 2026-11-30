@@ -25,6 +25,10 @@ typedef struct {
 
 typedef enum { ANCHOR_TOP_RIGHT, ANCHOR_TOP_LEFT, ANCHOR_BOTTOM_RIGHT, ANCHOR_BOTTOM_LEFT, ANCHOR_CENTER } Anchor;
 
+/* Files dragged over the window: DROP_OVER at x, y (answer whether the place under it takes files), DROP_LEAVE when it goes away,
+ * DROP_DROP when it is let go: `paths` is then the files, one absolute path on each line ("\n" after each), and `move` whether the person asked to move them (else copy). */
+typedef enum { DROP_OVER, DROP_LEAVE, DROP_DROP } DropState;
+
 typedef struct {
     /* keysym is an X11 keysym; text what it types (UTF-8, "" if nothing); held is FIELD_CTRL, FIELD_ALT, ... */
     void (*key)(void *data, uint32_t keysym, const char *text, unsigned held);
@@ -41,6 +45,8 @@ typedef struct {
     double (*scale)(void *data, double px_per_mm_known, double px_per_mm, double screen_short);
     /* A pen moved, touched or left (NULL: not wanted). */
     void (*tablet)(void *data, const WinTablet *pen);
+    /* Files dragged over the window, from this one or another program (NULL: not wanted). Returns, for DROP_OVER, whether x, y takes them. */
+    bool (*drop)(void *data, DropState state, double x, double y, const char *paths, bool move);
 } WinHandlers;
 
 typedef struct Win Win;
@@ -85,6 +91,24 @@ bool win_paste(Win *w, char *out, size_t size);
 #define WIN_COPY_MAX 1024
 bool win_copy(Win *w, const char *text);
 
+/* ---- files: the clipboard and drag and drop ---- */
+
+/* Puts files on the clipboard for any program to paste (text/uri-list, the copy-or-cut list that file managers use, and plain text). `paths` are
+ * absolute. Call it from the key or click that asked for it. False if there is no data device, nothing to offer, or too much. */
+bool win_copy_files(Win *w, const char *const *paths, size_t n, bool cut);
+/* Takes away what win_copy_files put there, if it is still there (after a cut was pasted). */
+void win_clear_clipboard(Win *w);
+/* Is there something to paste: files that we copied, or that another program did? */
+bool win_clipboard_has_files(const Win *w);
+/* The files on the clipboard: absolute paths, "\n" after each, in a block the caller frees; *cut says the owner meant them to be moved. NULL
+ * if there are none or the owner did not answer (a second at most). */
+char *win_paste_files(Win *w, bool *cut);
+/* Starts dragging files out of the window. Call it while the left button is held (as its press is what lets a drag begin), once for each press.
+ * `icon`, if not NULL, is a Cairo image surface (ARGB32) shown under the pointer. The compositor takes over the pointer: no release comes to
+ * the window. What is let go over this window arrives in handlers.drop as it would from another program. */
+bool win_drag_files(Win *w, const char *const *paths, size_t n, cairo_surface_t *icon);
+bool win_dragging(const Win *w);
+
 /* The evdev code of the key sent last and the xkb modifiers then, and what a key types with them in the layout in use
  * now (for text that is typed again after the layout changed; false if it types nothing). */
 void win_last_key(const Win *w, uint32_t *key, uint32_t *mods);
@@ -97,6 +121,9 @@ int win_output_count(const Win *w);
 const char *win_output_name(const Win *w, int index);
 /* What the keymap the compositor sent names the layout in use ("Portuguese"), "" if it is not known yet. */
 const char *win_layout_name(const Win *w);
+
+/* The modifiers held now (FIELD_CTRL, FIELD_ALT, FIELD_LOGO and FIELD_SHIFT), for a click. */
+unsigned win_held(const Win *w);
 
 bool win_running(const Win *w);
 void win_close(Win *w);

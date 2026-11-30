@@ -334,3 +334,22 @@ between words (that needs a dictionary), so a line of them breaks after the last
 of an Indic conjunct (consonant, virama, consonant) is two clusters; a line wraps as its own paragraph (bidi runs do
 not carry over to the next line). Tested with Noto Sans fonts where installed (`tests/text_test.c`); the font tests
 say what they skipped.
+
+## Files: the clipboard and drag and drop (gui_win)
+
+A window that handles files (pacfiles) uses these; the others never call them. Compile `fileuri.c` with `gui_win.c`.
+
+- `win_copy_files(win, paths, n, cut)` offers absolute paths as the clipboard (`text/uri-list`, `x-special/gnome-copied-files` with
+  `copy` or `cut` first, and the paths as text). Call it from the key or click that asked: the serial of the last one is used.
+  `win_clear_clipboard` takes it back (a pasted cut). `win_clipboard_has_files` says if there is something to paste, ours or another
+  program's, and calls `handlers.redraw` when that changes.
+- `win_paste_files(win, &cut)` gives the files on the clipboard, one path on each line, in a block to free (NULL: none). What this
+  window put there is read from memory; another program's is asked for, a second at most (the window waits meanwhile).
+- `win_drag_files(win, paths, n, icon)` starts a drag, while the left button is held (its press is the serial; once for each press). `icon`
+  is an ARGB32 Cairo image surface, or NULL. The compositor then has the pointer: no release comes to the window.
+- `handlers.drop(data, state, x, y, paths, move)` is told of files over the window, from this one or another program: `DROP_OVER` (answer
+  whether x, y takes them: that decides if the pointer shows a drop), `DROP_LEAVE`, and `DROP_DROP` with the paths and whether to move
+  them. A drag that starts in the window moves by default; one from another program copies; the keys held change it.
+- `fileuri_encode` and `fileuri_decode` turn paths into `file://` URIs and back. Only `file:` URIs of this computer are taken; a `%00` or a
+  line break in a path is refused.
+- Limit: `WIN_FILES_MAX` (256 KiB) bytes of list, either way.
