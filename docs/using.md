@@ -375,3 +375,34 @@ A window that handles files (pacfiles) uses these; the others never call them. C
 - `fileuri_encode` and `fileuri_decode` turn paths into `file://` URIs and back. Only `file:` URIs of this computer are taken; a `%00` or a
   line break in a path is refused.
 - Limit: `WIN_FILES_MAX` (256 KiB) bytes of list, either way.
+
+## textedit: a text box (a name, a path)
+
+`Field` is for a password: edited only at its end, and wiped. For text that is edited anywhere, `TextEdit` (and the `kit_edit_` functions of `gui_kit`):
+
+- `textedit_set(&e, text, select_all)`: the text, the caret at its end. Select all of it where typing should replace it (an address bar, a new name).
+- `kit_edit_key(&kit, &e, keysym, text, held)` from the key callback: Left, Right, Home, End (Ctrl: a word, Shift: select), Backspace and Delete
+  (Ctrl: a word), Ctrl+A, Ctrl+U (clear), Ctrl+C, Ctrl+X, Ctrl+V (also Ctrl+Insert, Shift+Delete, Shift+Insert, through `win_copy` and `win_paste`), and typing over
+  the selection. It returns `TE_IGNORED` for the keys that are the caller's (Enter, Escape, Tab, Up, Down). Shift is read from the window (`win_held`).
+- `kit_edit_draw(&kit, cr, &e, x, cy, w, px, color, caret)` draws it scrolled to the caret, with the selection behind. Remember where (x, w, px) and the
+  box, and send the pointer: `kit_edit_pointer(&kit, &e, x, w, px, pointer_x, button)` (1 pressed inside the box, 0 moved, 3 released): a click puts the caret,
+  dragging selects, two clicks a word, three the line. A press inside the box must not be treated as a click elsewhere.
+- `textedit_*` alone (no window) is the model, and is tested with no display. Only plain text goes in (no control character or line break). A character is a
+  code point: an accent that follows a letter is moved over on its own. An input method's pre-edit is not shown yet.
+
+## thumbnail: the pictures of files (the freedesktop thumbnails)
+
+No window, no cairo: paths, validation and what to run. The caller reads the pictures.
+
+- `thumb_find(file, mtime, size, want_pixels, out, outsize)` is the thumbnail that `~/.cache/thumbnails` has for the file, if it is still good: the PNG says (in its
+  `Thumb::MTime`, and `Thumb::Size` if it has one) which file it is of and when that was. Some desktops write the time as `1789507402.000000`: read as a number.
+  It chooses the smallest size with at least `want_pixels`, else the largest with fewer. `thumb_path` says where one is, whether or not it is there.
+- The name is the MD5 of the file's URI, which must be the same bytes that the desktop writes: `thumb_uri` is GLib's (`( ) + , @ &` and the like stay as they
+  are; the rest is `%XX`). That is checked against 5859 entries of a real cache.
+- To make one, delegate (principle 3): `thumb_mime(name, ...)` (from the extension, by the MIME database) and `thumb_thumbnailer(mime, ...)` (the `Exec` of the first
+  `*.thumbnailer` whose `MimeType` has it and whose `TryExec` is installed) tell what to run; `thumb_argv` makes the arguments (`%i`, `%u`, `%o`, `%s`), with no shell;
+  `thumb_make_dir` makes the folder (mode 0700) for the output; and `thumb_store` puts the output in the cache, with `Thumb::URI`, `Thumb::MTime` and `Thumb::Size`
+  written by this (what the program wrote of those is replaced, its other text stays), mode 0600, whole or not at all.
+- Never make a thumbnail of a thumbnail (a file inside the cache). A thumbnail is stored for the file as it is now: a file that changes gets another when it is asked for.
+- When a thumbnailer fails, `thumb_fail_mark(file, app, mtime, size)` writes the standard's failure marker (`thumbnails/fail/APP/MD5.png`, `APP` like `"pacfiles-1"`), and
+  `thumb_failed` says whether one is there for the file as it is, so that it is not run again until the file changes. A program trusts only its own markers.

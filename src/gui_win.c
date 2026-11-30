@@ -381,6 +381,7 @@ static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, str
     Win *w = data;
     (void)p; (void)serial; (void)s;
     w->pointer_in = false;
+    if (w->handlers.pointer_leave) w->handlers.pointer_leave(w->data);
 }
 
 static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
@@ -896,6 +897,12 @@ void win_clear_clipboard(Win *w) {
     wl_display_flush(w->display);
 }
 
+const char *win_clipboard_ours(const Win *w, bool *cut) {
+    if (cut) *cut = false;
+    if (!w->clip || !w->clip->text) return NULL;
+    if (cut) *cut = w->clip->cut;
+    return w->clip->text;
+}
 bool win_clipboard_has_files(const Win *w) { return has_files(w); }
 
 char *win_paste_files(Win *w, bool *cut) {

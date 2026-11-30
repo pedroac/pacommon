@@ -47,6 +47,8 @@ typedef struct {
     void (*tablet)(void *data, const WinTablet *pen);
     /* Files dragged over the window, from this one or another program (NULL: not wanted). Returns, for DROP_OVER, whether x, y takes them. */
     bool (*drop)(void *data, DropState state, double x, double y, const char *paths, bool move);
+    /* The pointer left the window (NULL: not wanted). */
+    void (*pointer_leave)(void *data);
 } WinHandlers;
 
 typedef struct Win Win;
@@ -98,6 +100,9 @@ bool win_copy(Win *w, const char *text);
 bool win_copy_files(Win *w, const char *const *paths, size_t n, bool cut);
 /* Takes away what win_copy_files put there, if it is still there (after a cut was pasted). */
 void win_clear_clipboard(Win *w);
+/* What win_copy_files put there, while it is still the clipboard (else NULL): the absolute paths, "\n" after each, and whether they were cut. Cheap (no asking):
+ * a window may use it for every frame, to show what is cut. Good until the next call that changes the clipboard. */
+const char *win_clipboard_ours(const Win *w, bool *cut);
 /* Is there something to paste: files that we copied, or that another program did? */
 bool win_clipboard_has_files(const Win *w);
 /* The files on the clipboard: absolute paths, "\n" after each, in a block the caller frees; *cut says the owner meant them to be moved. NULL

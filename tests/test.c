@@ -13,11 +13,15 @@
 #include "length.h"
 #include "palette.h"
 #include "setting.h"
+#include "md5.h"
+#include "textedit.h"
+#include "thumbnail.h"
 #include "textinput.h"
 #include "speech.h"
 #include "utf8.h"
 #include <math.h>
 #include <stdarg.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1592,6 +1596,397 @@ static void test_daemon_value(void) {
     CHECK(!daemon_device_key("power.battery", spaces, 2) && !daemon_device_key("usb", spaces, 2));
 }
 
+static const unsigned char PNG_PLAIN[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+};
+static const unsigned char PNG_FRAC[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x1e, 0x74, 0x45, 0x58, 0x74, 0x54, 0x68, 0x75, 0x6d, 0x62, 0x3a, 0x3a,
+    0x4d, 0x54, 0x69, 0x6d, 0x65, 0x00, 0x31, 0x37, 0x38, 0x39, 0x35, 0x30, 0x37, 0x34, 0x30, 0x32,
+    0x2e, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x52, 0x74, 0x2c, 0x0d, 0x00, 0x00, 0x00, 0x14, 0x74,
+    0x45, 0x58, 0x74, 0x54, 0x68, 0x75, 0x6d, 0x62, 0x3a, 0x3a, 0x55, 0x52, 0x49, 0x00, 0x66, 0x69,
+    0x6c, 0x65, 0x3a, 0x2f, 0x2f, 0x2f, 0x78, 0x3b, 0x13, 0x83, 0xc2, 0x00, 0x00, 0x00, 0x0d, 0x49,
+    0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff,
+    0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+};
+
+static void put_file(const char *path, const void *data, size_t n) {
+    FILE *f = fopen(path, "wb");
+    if (f) { fwrite(data, 1, n, f); fclose(f); }
+}
+
+static void test_thumbnail(void) {
+    char out[2048], md5[33];
+    /* MD5: the standard vectors. */
+    md5_hex("", 0, md5);
+    CHECK_STR(md5, "d41d8cd98f00b204e9800998ecf8427e");
+    md5_hex("abc", 3, md5);
+    CHECK_STR(md5, "900150983cd24fb0d6963f7d28e17f72");
+    md5_hex("The quick brown fox jumps over the lazy dog", 43, md5);
+    CHECK_STR(md5, "9e107d9d372bb6826bd81d3542a419d6");
+    char sixty[65];   /* 56 to 64 bytes: the padding that needs a second block */
+    memset(sixty, 'a', sizeof(sixty));
+    md5_hex(sixty, 56, md5);
+    CHECK_STR(md5, "3b0c8ac703f828b04c6c197006d17218");
+    md5_hex(sixty, 64, md5);
+    CHECK_STR(md5, "014842d480b571495a4a0363793f7367");
+
+    /* The name of a thumbnail is the MD5 of the URI: this one is in the cache of a real desktop (made by GNOME's thumbnailer). */
+    const char *real = "/usr/share/icons/Adwaita/symbolic/status/battery-level-50-symbolic.svg";
+    CHECK(thumb_uri(real, out, sizeof(out)));
+    CHECK_STR(out, "file:///usr/share/icons/Adwaita/symbolic/status/battery-level-50-symbolic.svg");
+    md5_hex(out, strlen(out), md5);
+    CHECK_STR(md5, "0014e272df680ddbb1ea3496d6a8bea9");
+    /* The characters that GLib leaves in a URI (found in real caches), and those it does not. */
+    CHECK(thumb_uri("/a b/f(1)+x,y@2x&z.png", out, sizeof(out)));
+    CHECK_STR(out, "file:///a%20b/f(1)+x,y@2x&z.png");
+    CHECK(thumb_uri("/\xc3\xa9#?%", out, sizeof(out)));
+    CHECK_STR(out, "file:///%C3%A9%23%3F%25");
+    CHECK(!thumb_uri("relative", out, sizeof(out)));
+    CHECK(!thumb_uri("/a/long/name", out, 12));
+
+    /* Where it is: under $XDG_CACHE_HOME (a relative one is not used). */
+    setenv("XDG_CACHE_HOME", "/nonexistent/cache", 1);
+    CHECK(thumb_path("/a/b.png", THUMB_LARGE, out, sizeof(out)));
+    CHECK(strncmp(out, "/nonexistent/cache/thumbnails/large/", 36) == 0 && strlen(out) == 36 + 32 + 4);
+    CHECK(thumb_path("/a/b.png", THUMB_XXLARGE, out, sizeof(out)) && strstr(out, "/xx-large/") != NULL);
+    setenv("XDG_CACHE_HOME", "relative", 1);
+    setenv("HOME", "/home/test", 1);
+    CHECK(thumb_cache_dir(out, sizeof(out)));
+    CHECK_STR(out, "/home/test/.cache/thumbnails");
+    CHECK(thumb_pixels(THUMB_NORMAL) == 128 && thumb_pixels(THUMB_XXLARGE) == 1024);
+
+    /* The text chunks of a PNG: read, put in, read back. */
+    char value[128];
+    CHECK(!thumb_png_text(PNG_PLAIN, sizeof(PNG_PLAIN), "Thumb::MTime", value, sizeof(value)));
+    CHECK(thumb_png_text(PNG_FRAC, sizeof(PNG_FRAC), "Thumb::MTime", value, sizeof(value)));
+    CHECK_STR(value, "1789507402.000000");
+    CHECK(!thumb_png_text(PNG_FRAC, sizeof(PNG_FRAC), "Thumb::Size", value, sizeof(value)));
+    CHECK(!thumb_png_text(PNG_FRAC, sizeof(PNG_FRAC), "Thumb::URI", value, 3));          /* does not fit */
+    CHECK(!thumb_png_text(PNG_FRAC, 20, "Thumb::MTime", value, sizeof(value)));           /* cut short: nothing read past it */
+    CHECK(!thumb_png_text((const unsigned char *)"not a png at all", 16, "Thumb::URI", value, sizeof(value)));
+    size_t n2;
+    unsigned char *with = thumb_png_with_text(PNG_PLAIN, sizeof(PNG_PLAIN), "file:///a%20b.png", 1700000000, 12345, &n2);
+    CHECK(with != NULL && n2 > sizeof(PNG_PLAIN));
+    if (with) {
+        CHECK(thumb_png_text(with, n2, "Thumb::URI", value, sizeof(value)) && strcmp(value, "file:///a%20b.png") == 0);
+        CHECK(thumb_png_text(with, n2, "Thumb::MTime", value, sizeof(value)) && strcmp(value, "1700000000") == 0);
+        CHECK(thumb_png_text(with, n2, "Thumb::Size", value, sizeof(value)) && strcmp(value, "12345") == 0);
+        CHECK(memcmp(with + n2 - 12, PNG_PLAIN + sizeof(PNG_PLAIN) - 12, 12) == 0);   /* the picture, and its end, are as they were */
+        free(with);
+    }
+    CHECK(thumb_png_with_text((const unsigned char *)"nope", 4, "u", 1, 1, &n2) == NULL);
+    /* What the program that made the picture wrote of the same things is replaced, not repeated (PNG_FRAC says a time and a URI of its own). */
+    with = thumb_png_with_text(PNG_FRAC, sizeof(PNG_FRAC), "file:///real.png", 1700000000, 77, &n2);
+    CHECK(with != NULL);
+    if (with) {
+        CHECK(thumb_png_text(with, n2, "Thumb::MTime", value, sizeof(value)) && strcmp(value, "1700000000") == 0);
+        CHECK(thumb_png_text(with, n2, "Thumb::URI", value, sizeof(value)) && strcmp(value, "file:///real.png") == 0);
+        int count = 0;
+        for (size_t i = 0; i + 12 <= n2; i++)
+            if (memcmp(with + i, "Thumb::MTime", 12) == 0) count++;
+        CHECK(count == 1);
+        count = 0;
+        for (size_t i = 0; i + 10 <= n2; i++)
+            if (memcmp(with + i, "Thumb::URI", 10) == 0) count++;
+        CHECK(count == 1);
+        CHECK(memcmp(with + n2 - 12, PNG_FRAC + sizeof(PNG_FRAC) - 12, 12) == 0);   /* still ends as a PNG does */
+        free(with);
+    }
+    CHECK(thumb_png_with_text(PNG_FRAC, sizeof(PNG_FRAC) - 5, "u", 1, 1, &n2) == NULL);
+    {   /* a failure is remembered for the file as it was, by the program that had it, and not for another */
+        char cache[] = "/tmp/pacommon-failXXXXXX";
+        if (mkdtemp(cache)) {
+            const char *old = getenv("XDG_CACHE_HOME");
+            char keep[PATH_MAX];
+            snprintf(keep, sizeof(keep), "%s", old ? old : "");
+            setenv("XDG_CACHE_HOME", cache, 1);
+            CHECK(!thumb_failed("/a/b.mp4", "app-1", 100, 5));
+            CHECK(thumb_fail_mark("/a/b.mp4", "app-1", 100, 5));
+            CHECK(thumb_failed("/a/b.mp4", "app-1", 100, 5));
+            CHECK(!thumb_failed("/a/b.mp4", "app-1", 101, 5));    /* changed: tried again */
+            CHECK(!thumb_failed("/a/b.mp4", "app-1", 100, 6));
+            CHECK(!thumb_failed("/a/b.mp4", "other-1", 100, 5));
+            CHECK(!thumb_failed("/a/c.mp4", "app-1", 100, 5));
+            CHECK(!thumb_fail_mark("/a/b.mp4", "../x", 100, 5));
+            char cmd[PATH_MAX + 16];
+            snprintf(cmd, sizeof(cmd), "rm -rf %s", cache);
+            if (system(cmd) != 0) {}
+            if (old) setenv("XDG_CACHE_HOME", keep, 1);
+            else unsetenv("XDG_CACHE_HOME");
+        }
+    }   /* cut short: refused, not guessed at */
+
+    /* A cache in a folder of its own: store, find, and go stale. */
+    char root[] = "/tmp/pacommon-thumb-XXXXXX";
+    if (!mkdtemp(root)) { CHECK(0); return; }
+    char cache[400], made_png[400], file[400];
+    snprintf(cache, sizeof(cache), "%s/cache", root);
+    snprintf(made_png, sizeof(made_png), "%s/made.png", root);
+    snprintf(file, sizeof(file), "%s/photo (1).jpg", root);
+    put_file(made_png, PNG_PLAIN, sizeof(PNG_PLAIN));
+    setenv("XDG_CACHE_HOME", cache, 1);
+    mkdir(cache, 0755);
+    CHECK(thumb_store(file, THUMB_LARGE, made_png, 1700000000, 4242));
+    CHECK(thumb_path(file, THUMB_LARGE, out, sizeof(out)));
+    struct stat st;
+    CHECK(stat(out, &st) == 0 && (st.st_mode & 0777) == 0600);   /* private, as the standard asks */
+    char dir[500];
+    snprintf(dir, sizeof(dir), "%s/thumbnails/large", cache);
+    CHECK(stat(dir, &st) == 0 && (st.st_mode & 0777) == 0700);
+    CHECK(thumb_valid(out, 1700000000, 4242));
+    CHECK(!thumb_valid(out, 1700000001, 4242));    /* the file changed */
+    CHECK(!thumb_valid(out, 1700000000, 4243));    /* and the size */
+    CHECK(!thumb_valid("/nonexistent/x.png", 1, 1));
+    char found[2048];
+    CHECK(thumb_find(file, 1700000000, 4242, 128, found, sizeof(found)) && strcmp(found, out) == 0);   /* large is enough for 128 */
+    CHECK(thumb_find(file, 1700000000, 4242, 512, found, sizeof(found)));                              /* and is the best there is for 512 */
+    CHECK(!thumb_find(file, 1700000099, 4242, 128, found, sizeof(found)));                             /* stale: none */
+    CHECK(!thumb_store(file, THUMB_NORMAL, "/nonexistent/x.png", 1, 1));
+    put_file(made_png, "not a png", 9);
+    CHECK(!thumb_store(file, THUMB_NORMAL, made_png, 1, 1) && errno == EINVAL);
+    /* One that was written with a fractional time and no size, as some desktops do, is good while the second is the same. */
+    put_file(out, PNG_FRAC, sizeof(PNG_FRAC));
+    CHECK(thumb_valid(out, 1789507402, 1) && !thumb_valid(out, 1789507403, 1));
+
+    /* The kind of a file, from a database (a small one of ours), and what makes its thumbnails. */
+    char data[400], mime[500], thumbers[500], list[600];
+    snprintf(data, sizeof(data), "%s/share", root);
+    snprintf(mime, sizeof(mime), "%s/mime", data);
+    snprintf(thumbers, sizeof(thumbers), "%s/thumbnailers", data);
+    mkdir(data, 0755);
+    mkdir(mime, 0755);
+    mkdir(thumbers, 0755);
+    snprintf(list, sizeof(list), "%s/globs2", mime);
+    FILE *f = fopen(list, "w");
+    if (f) {
+        fputs("# comment\n50:image/png:*.png\n50:video/mp4:*.mp4\n50:application/gzip:*.gz\n60:application/x-compressed-tar:*.tar.gz\n"
+              "50:text/x-makefile:Makefile\n50:image/x-xcf:*.XCF:cs\n10:text/plain:*.txt\n50:image/x-x:*.x?\n", f);
+        fclose(f);
+    }
+    setenv("XDG_DATA_HOME", data, 1);
+    setenv("XDG_DATA_DIRS", "/nonexistent", 1);
+    CHECK(thumb_mime("holiday.PNG", out, sizeof(out)) && strcmp(out, "image/png") == 0);   /* the case of the extension does not matter */
+    CHECK(thumb_mime("clip.mp4", out, sizeof(out)) && strcmp(out, "video/mp4") == 0);
+    CHECK(thumb_mime("a.tar.gz", out, sizeof(out)) && strcmp(out, "application/x-compressed-tar") == 0);   /* the longer, heavier one */
+    CHECK(thumb_mime("a.gz", out, sizeof(out)) && strcmp(out, "application/gzip") == 0);
+    CHECK(thumb_mime("Makefile", out, sizeof(out)) && strcmp(out, "text/x-makefile") == 0);
+    CHECK(!thumb_mime("a.xcf", out, sizeof(out)));                                          /* case sensitive: this one only matches XCF */
+    CHECK(thumb_mime("a.XCF", out, sizeof(out)) && strcmp(out, "image/x-xcf") == 0);
+    CHECK(!thumb_mime("noextension", out, sizeof(out)));
+    CHECK(!thumb_mime("a.xy", out, sizeof(out)));                                           /* a pattern with ?: not used */
+    snprintf(list, sizeof(list), "%s/video.thumbnailer", thumbers);
+    f = fopen(list, "w");
+    if (f) {
+        fputs("[Thumbnailer Entry]\nTryExec=sh\nExec=sh -c \"echo '%i' > %o\" %s %u %%\nMimeType=video/mp4;video/webm;\n", f);
+        fclose(f);
+    }
+    snprintf(list, sizeof(list), "%s/missing.thumbnailer", thumbers);
+    f = fopen(list, "w");
+    if (f) {
+        fputs("[Thumbnailer Entry]\nTryExec=no-such-program-pacommon\nExec=no-such-program-pacommon %i\nMimeType=image/png;\n", f);
+        fclose(f);
+    }
+    char exec[600];
+    CHECK(thumb_thumbnailer("video/webm", exec, sizeof(exec)));
+    CHECK(strncmp(exec, "sh -c ", 6) == 0);
+    CHECK(!thumb_thumbnailer("image/png", exec, sizeof(exec)));      /* its program is not installed */
+    CHECK(!thumb_thumbnailer("audio/mp3", exec, sizeof(exec)));
+    char *argv[16], store[1024];
+    size_t argc = thumb_argv("sh -c \"echo '%i' > %o\" %s %u %% %f", "/in put.mp4", "file:///in%20put.mp4", "/out.png", 256, argv, 16, store, sizeof(store));
+    CHECK(argc == 7);
+    if (argc == 7) {
+        CHECK_STR(argv[0], "sh");
+        CHECK_STR(argv[2], "echo '/in put.mp4' > /out.png");   /* a quoted argument is one, spaces and all: no shell splits it */
+        CHECK_STR(argv[3], "256");
+        CHECK_STR(argv[4], "file:///in%20put.mp4");
+        CHECK_STR(argv[5], "%");
+        CHECK_STR(argv[6], "");                                  /* the codes for launching programs give nothing */
+        CHECK(argv[7] == NULL);
+    }
+    CHECK(thumb_argv("", "/a", "u", "/o", 1, argv, 16, store, sizeof(store)) == 0);
+    CHECK(thumb_argv("a b c d e f g", "/a", "u", "/o", 1, argv, 4, store, sizeof(store)) == 0);      /* too many arguments */
+    CHECK(thumb_argv("convert %i %o", "/a/very/long", "u", "/o", 1, argv, 16, store, 12) == 0);       /* too much text */
+
+    char cmd[400];
+    snprintf(cmd, sizeof(cmd), "rm -r '%s'", root);
+    CHECK(system(cmd) == 0);
+    unsetenv("XDG_DATA_HOME");
+    unsetenv("XDG_DATA_DIRS");
+    unsetenv("XDG_CACHE_HOME");
+}
+
+static void test_textedit(void) {
+    TextEdit e;
+    char out[64];
+    enum { LEFT = 0xff51, RIGHT = 0xff53, HOME = 0xff50, END = 0xff57, BS = 0xff08, DEL = 0xffff, INS = 0xff63 };
+    CHECK(textedit_set(&e, "hello world", false));
+    CHECK(e.cursor == 11 && !textedit_has_selection(&e));
+    /* Typing at the caret, anywhere. */
+    textedit_key(&e, HOME, NULL, 0);
+    CHECK(e.cursor == 0);
+    CHECK(textedit_key(&e, 'X', "X", FIELD_SHIFT) == TE_EDITED);
+    CHECK_STR(e.text, "Xhello world");
+    textedit_key(&e, RIGHT, NULL, 0);
+    textedit_key(&e, 'Y', "Y", 0);
+    CHECK_STR(e.text, "XhYello world");
+    textedit_key(&e, END, NULL, 0);
+    CHECK(e.cursor == e.len);
+    /* Backspace and Delete, a character or a word. */
+    CHECK(textedit_key(&e, BS, NULL, 0) == TE_EDITED);
+    CHECK_STR(e.text, "XhYello worl");
+    CHECK(textedit_key(&e, BS, NULL, FIELD_CTRL) == TE_EDITED);
+    CHECK_STR(e.text, "XhYello ");
+    textedit_key(&e, HOME, NULL, 0);
+    CHECK(textedit_key(&e, DEL, NULL, 0) == TE_EDITED);
+    CHECK_STR(e.text, "hYello ");
+    CHECK(textedit_key(&e, DEL, NULL, FIELD_CTRL) == TE_EDITED);
+    CHECK_STR(e.text, " ");
+    CHECK(textedit_key(&e, DEL, NULL, 0) == TE_EDITED && e.len == 0);
+    CHECK(textedit_key(&e, DEL, NULL, 0) == TE_IGNORED);   /* nothing to take out */
+    CHECK(textedit_key(&e, BS, NULL, 0) == TE_IGNORED);
+
+    /* The selection: Shift with the cursor keys, and what moves ends it at its edge. */
+    textedit_set(&e, "one two three", false);
+    textedit_key(&e, LEFT, NULL, FIELD_CTRL | FIELD_SHIFT);
+    CHECK(textedit_has_selection(&e));
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "three");
+    textedit_key(&e, LEFT, NULL, FIELD_CTRL | FIELD_SHIFT);
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "two three");
+    textedit_key(&e, RIGHT, NULL, FIELD_SHIFT);   /* shrinks it */
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "wo three");
+    textedit_key(&e, LEFT, NULL, 0);               /* ends it, at its start */
+    CHECK(!textedit_has_selection(&e) && e.cursor == 5);
+    textedit_set(&e, "one two three", false);
+    textedit_home_end(&e, false, true);
+    textedit_key(&e, RIGHT, NULL, 0);              /* at its end */
+    CHECK(!textedit_has_selection(&e) && e.cursor == 13);
+
+    /* Typing and pasting go over the selection. */
+    textedit_set(&e, "one two three", false);
+    textedit_set_cursor(&e, 4, false);
+    textedit_set_cursor(&e, 7, true);
+    CHECK(textedit_has_selection(&e));
+    CHECK(textedit_key(&e, 'x', "x", 0) == TE_EDITED);
+    CHECK_STR(e.text, "one x three");
+    CHECK(e.cursor == 5 && !textedit_has_selection(&e));
+    textedit_select_all(&e);
+    CHECK(textedit_insert(&e, "new"));
+    CHECK_STR(e.text, "new");
+
+    /* Select all, replace it by typing (a name that is shown selected). */
+    CHECK(textedit_set(&e, "report.txt", true));
+    CHECK(textedit_key(&e, 'z', "z", 0) == TE_EDITED);
+    CHECK_STR(e.text, "z");
+
+    /* The clipboard keys are said, not done. */
+    textedit_set(&e, "copy me", false);
+    CHECK(textedit_key(&e, 'c', "\x03", FIELD_CTRL) == TE_COPY);
+    CHECK(textedit_key(&e, 'x', "\x18", FIELD_CTRL) == TE_CUT);
+    CHECK(textedit_key(&e, 'V', "\x16", FIELD_CTRL | FIELD_SHIFT) == TE_PASTE);
+    CHECK(textedit_key(&e, INS, NULL, FIELD_CTRL) == TE_COPY);
+    CHECK(textedit_key(&e, INS, NULL, FIELD_SHIFT) == TE_PASTE);
+    CHECK(textedit_key(&e, DEL, NULL, FIELD_SHIFT) == TE_CUT);
+    CHECK(textedit_key(&e, 'a', "\x01", FIELD_CTRL) == TE_MOVED);
+    CHECK(e.anchor == 0 && e.cursor == e.len);
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "copy me");
+    CHECK(textedit_delete_selection(&e) && e.len == 0);
+    CHECK(textedit_key(&e, 'w', "w", FIELD_ALT) == TE_IGNORED);   /* Alt and Logo keys are the window's */
+    CHECK(textedit_key(&e, 0xff0d, "\r", 0) == TE_IGNORED);        /* Enter, Escape: the caller's */
+
+    /* Only plain text goes in: no line break, no control character, no bad UTF-8. */
+    textedit_set(&e, "ab", false);
+    CHECK(!textedit_insert(&e, "x\ny"));
+    CHECK(!textedit_insert(&e, "x\ty"));
+    CHECK(!textedit_insert(&e, "\xff\xfe"));
+    CHECK_STR(e.text, "ab");
+    CHECK(!textedit_set(&e, "a\nb", false) && e.len == 0);
+
+    /* Characters beyond ASCII are moved over whole. */
+    textedit_set(&e, "caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac", false);   /* café 日本 */
+    textedit_key(&e, LEFT, NULL, 0);
+    CHECK(e.cursor == e.len - 3);
+    textedit_key(&e, LEFT, NULL, 0);
+    CHECK(e.cursor == e.len - 6);
+    textedit_key(&e, BS, NULL, 0);                  /* the space goes, not half of a character */
+    CHECK_STR(e.text, "caf\xc3\xa9\xe6\x97\xa5\xe6\x9c\xac");
+    textedit_set_cursor(&e, 4, false);              /* in the middle of é: moved onto its start */
+    CHECK(e.cursor == 3);
+    textedit_key(&e, DEL, NULL, 0);
+    CHECK_STR(e.text, "caf\xe6\x97\xa5\xe6\x9c\xac");
+    textedit_set_cursor(&e, 100, false);
+    CHECK(e.cursor == e.len);
+
+    /* Words: a path is moved over a folder at a time. */
+    textedit_set(&e, "/home/me/My Docs", false);
+    textedit_key(&e, LEFT, NULL, FIELD_CTRL);
+    CHECK(e.cursor == 12);                          /* the start of "Docs" */
+    textedit_key(&e, LEFT, NULL, FIELD_CTRL);
+    CHECK(e.cursor == 9);                           /* "My" */
+    textedit_key(&e, LEFT, NULL, FIELD_CTRL);
+    CHECK(e.cursor == 6);                           /* "me" */
+    textedit_home_end(&e, false, false);
+    textedit_key(&e, RIGHT, NULL, FIELD_CTRL);
+    CHECK(e.cursor == 5);                           /* the end of "home" */
+
+    /* Double and triple click. */
+    textedit_set(&e, "one two  three", false);
+    textedit_click(&e, 5, 50, 1000, false);
+    CHECK(e.cursor == 5 && !textedit_has_selection(&e));
+    textedit_click(&e, 5, 50, 1200, false);         /* a word */
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "two");
+    textedit_click(&e, 5, 50, 1400, false);         /* all of it */
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "one two  three");
+    textedit_click(&e, 5, 50, 5000, false);         /* too late: a click again */
+    CHECK(!textedit_has_selection(&e));
+    textedit_click(&e, 5, 50, 5100, false);
+    textedit_click(&e, 5, 90, 5200, false);         /* not at the same place: not a double click */
+    CHECK(!textedit_has_selection(&e));
+    textedit_select_word(&e, 8);                    /* the spaces between words are a run of their own */
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "  ");
+    textedit_set(&e, "end", false);
+    textedit_select_word(&e, 3);                    /* at the end: the word before */
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "end");
+    textedit_set(&e, "", false);
+    textedit_select_word(&e, 0);
+    CHECK(!textedit_has_selection(&e));
+
+    /* Dragging with the button down extends from where it began. */
+    textedit_set(&e, "abcdef", false);
+    textedit_click(&e, 2, 20, 9000, false);
+    textedit_set_cursor(&e, 5, true);
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "cde");
+    textedit_set_cursor(&e, 0, true);
+    textedit_selected(&e, out, sizeof(out));
+    CHECK_STR(out, "ab");                           /* back past the start: the other way */
+
+    /* Full: what does not fit changes nothing. */
+    char big[TEXTEDIT_MAX + 8];
+    memset(big, 'a', sizeof(big));
+    big[sizeof(big) - 1] = '\0';
+    CHECK(!textedit_set(&e, big, false) && e.len == 0);
+    memset(big, 'a', TEXTEDIT_MAX - 2);
+    big[TEXTEDIT_MAX - 2] = '\0';
+    CHECK(textedit_set(&e, big, false));
+    CHECK(textedit_key(&e, 'b', "b", 0) == TE_EDITED);
+    CHECK(textedit_key(&e, 'c', "c", 0) == TE_FULL && e.len == TEXTEDIT_MAX - 1);
+    CHECK(textedit_selected(&e, out, 4) == 0);      /* nothing is selected: nothing copied; a small buffer is fine */
+}
+
 static void test_fileuri(void) {
     char out[64];
     CHECK(fileuri_encode("/home/me/a b.txt", out, sizeof(out)));
@@ -1635,6 +2030,8 @@ int main(void) {
     if (!report || !freopen("/dev/null", "w", stderr)) return 2;
 
     test_fileuri();
+    test_textedit();
+    test_thumbnail();
     test_config_file();
     test_config_path();
     test_config_load();

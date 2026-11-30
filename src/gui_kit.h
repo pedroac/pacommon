@@ -4,6 +4,7 @@
 #include "length.h"
 #include "palette.h"
 #include "speech.h"
+#include "textedit.h"
 #include "tunables.h"
 #include "gui_win.h"
 #include <cairo/cairo.h>
@@ -67,6 +68,12 @@ typedef struct {
     int *msg_level;
     long long ok_due;       /* when it goes, 0 when there is none to go */
     bool speaking;          /* speech is on and connected */
+    /* The tooltip: what is under the pointer for a moment is named (an icon with no label). tip is what the hovered place said this frame (empty if it said
+     * nothing), tip_due when to show it (0: not waiting), tip_shown whether it is, and where the pointer was last. */
+    char tip[160];
+    long long tip_due;
+    bool tip_shown;
+    double tip_x, tip_y;
     double content_pad;     /* where the content of the window starts at the left, as kit_pad last said (the frame's title lines up with it) */
 } Kit;
 
@@ -85,6 +92,18 @@ void kit_destroy(Kit *k);
  * between text_size_min and text_size_max; everything else follows in proportion. The window, design_h tall,
  * never grows past the screen. Sets k->ts and returns it (see WinHandlers.scale). */
 double kit_scale_for(Kit *k, double design_h, double px_per_mm_known, double px_per_mm, double screen_short);
+
+/* Tooltips. At the start of each frame call kit_tip_begin; a place drawn with no label calls kit_tip_for(k, kind, index, "Back") (it counts only if the pointer is
+ * over it); at the end of the frame kit_tip_draw puts it by the pointer once the pointer has stayed there KIT_TIP_MS. On every pointer move call kit_tip_motion
+ * with the place under it (kind, index as kit_add_hit's; kind 0 for none), and kit_tip_hide on a press or when the pointer leaves. Waiting is an event: add
+ * kit_tip_timeout to the poll and call kit_tip_tick when it is due. */
+void kit_tip_begin(Kit *k);
+void kit_tip_for(Kit *k, int kind, int index, const char *text);
+void kit_tip_motion(Kit *k, double x, double y, int kind, int index);
+void kit_tip_hide(Kit *k);
+int kit_tip_timeout(const Kit *k);
+void kit_tip_tick(Kit *k);
+void kit_tip_draw(Kit *k, cairo_t *cr, double W, double H);
 
 void kit_speak(const Kit *k, SpeechPriority priority, const char *text);
 /* Tell the kit which message is shown now (ok: a good one, that is taken away after OK_MESSAGE_MS). */
@@ -143,5 +162,19 @@ void kit_gauge(Kit *k, cairo_t *cr, double x, double y, double w, double h, doub
  * zero_based starts it at 0 (a speed or a share), else the range is centered on the readings. */
 void kit_sparkline(Kit *k, cairo_t *cr, double x, double y, double w, double h, const double *v, int n, int capacity,
                    double min_span, double min_rel, bool zero_based, PacColor c);
+
+/* ---- editing a line of text (a name, a path): TextEdit with the window's clipboard, drawing and mouse ---- */
+
+/* A key for a text box. Copy, cut and paste use the clipboard (Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Insert, Shift+Delete, Shift+Insert); Shift is read from the
+ * window. `held` is the key callback's. Returns TE_IGNORED for what is not a key of a text box (Enter, Escape, Tab, the arrows up and down: the
+ * caller's), else what changed. */
+TextEditKey kit_edit_key(Kit *k, TextEdit *e, uint32_t keysym, const char *text, unsigned held);
+/* Draws the text in the box from x, as wide as w, its middle at cy, at the text size px (design pixels, as kit_label's): scrolled so that the caret is
+ * seen, the selection behind it, and the caret. */
+void kit_edit_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double w, double px, PacColor color, bool caret);
+/* The pointer, for a box drawn at x, w and px as above: button 1 (pressed) puts the caret at the pointer (Shift grows the selection, two clicks select a
+ * word, three all), 0 (moved) with the button held selects, 3 (released) ends it. The caller sends the press only for a place inside the box; moves and
+ * the release always. True if it was for the text. */
+bool kit_edit_pointer(Kit *k, TextEdit *e, double x, double w, double px, double pointer_x, int button);
 
 #endif

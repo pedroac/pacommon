@@ -17,6 +17,8 @@ Not a library to install: each tool's `Makefile` compiles the files it needs fro
 | `src/tunables.h` | Every size, limit and default, changeable with `-DNAME=value` | all |
 | `src/compiler.h` | `PAC_LIKELY`, `PAC_UNLIKELY`, `PAC_COLD` for GCC and Clang, for code a profile shows is hot | any |
 | `src/fileuri.[ch]` | `file://` URIs of paths and back (percent-escaped, strict), as the clipboard and drag and drop carry files | gui_win, pacfiles |
+| `src/textedit.[ch]` | One line of text edited anywhere in it, as a text box: caret, selection, cursor keys (a word with Ctrl), delete, copy, cut and paste (`gui_kit` does the clipboard, the drawing and the mouse) | pacfiles |
+| `src/md5.[ch]`, `src/thumbnail.[ch]` | The freedesktop thumbnails: where the cache keeps one (the MD5 of the URI), whether it is still good, the PNG text chunks that make one, the `*.thumbnailer` files, and the kind of a file by its name | pacfiles |
 | `src/field.[ch]` | A line of text edited at its end, remembering which key typed each character, and the keys that edit it | pacgreet, paclock |
 | `src/speech.[ch]` | Speaks what a tool shows, through speech-dispatcher (`SPEECH=speechd`), or nothing (`SPEECH=none`) | paclock |
 | `src/palette.[ch]` | The colors every tool shares (normal and high contrast), with the checks of principle 33 | pacgreet, paclock |

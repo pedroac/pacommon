@@ -152,6 +152,16 @@
 #define WIN_FILES_MAX 262144
 #endif
 
+/* Bytes in a TextEdit, ending included: one line of text that is edited anywhere in it (a name, a path). */
+#ifndef TEXTEDIT_MAX
+#define TEXTEDIT_MAX 1024
+#endif
+
+/* Two clicks within this many ms (and a few pixels) of each other in a text are a double click: select a word; three, the whole line. */
+#ifndef TEXTEDIT_CLICK_MS
+#define TEXTEDIT_CLICK_MS 450
+#endif
+
 /* Bytes in a Field, ending included, and so at most FIELD_MAX - 1 characters of a password. */
 #ifndef FIELD_MAX
 #define FIELD_MAX 512
@@ -251,5 +261,10 @@ _Static_assert(FONT_MAX_DIRS >= 1 && FONT_DIR_MAX >= 32 && FONT_PATH_MAX >= 32 &
                "the font search limits are too small");
 
 _Static_assert(ICON_CACHE >= 8, "ICON_CACHE too small");
+
+/* How long the pointer stays on something before its tooltip is shown (ms). */
+#ifndef KIT_TIP_MS
+#define KIT_TIP_MS 500
+#endif
 
 #endif

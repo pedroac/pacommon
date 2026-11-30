@@ -264,6 +264,67 @@ bool kit_is_focus(const Kit *k, int kind, int index) {
     return k->kbd && k->focus_kind == kind && k->focus_index == index;
 }
 
+/* ---- tooltips ---- */
+
+static long long tip_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+void kit_tip_begin(Kit *k) { k->tip[0] = '\0'; }
+
+void kit_tip_for(Kit *k, int kind, int index, const char *text) {
+    if (kind != 0 && k->hover_kind == kind && k->hover_index == index) snprintf(k->tip, sizeof(k->tip), "%s", text);
+}
+
+void kit_tip_motion(Kit *k, double x, double y, int kind, int index) {
+    k->tip_x = x;
+    k->tip_y = y;
+    if (kind == k->hover_kind && index == k->hover_index) return;   /* the same place: it keeps its time (and stays, if it is shown) */
+    if (k->tip_shown) k->dirty = true;
+    k->tip_shown = false;
+    k->tip_due = kind != 0 ? tip_now() + KIT_TIP_MS : 0;
+}
+
+void kit_tip_hide(Kit *k) {
+    if (k->tip_shown) k->dirty = true;
+    k->tip_shown = false;
+    k->tip_due = 0;
+}
+
+int kit_tip_timeout(const Kit *k) {
+    if (!k->tip_due) return -1;
+    long long left = k->tip_due - tip_now();
+    return left < 0 ? 0 : left > 100000 ? 100000 : (int)left;
+}
+
+void kit_tip_tick(Kit *k) {
+    if (!k->tip_due || tip_now() < k->tip_due) return;
+    k->tip_due = 0;
+    k->tip_shown = true;
+    k->dirty = true;
+}
+
+void kit_tip_draw(Kit *k, cairo_t *cr, double W, double H) {
+    if (!k->tip_shown || !k->tip[0]) return;
+    double s = k->ts, pad = 9 * s, h = 28 * s;
+    double w = kit_label_width(k, cr, k->tip, false, 13) + 2 * pad + 4 * s;   /* a little slack: a text that fits exactly is cut by rounding */
+    if (w > W - 8 * s) w = W - 8 * s;
+    double x = k->tip_x + 10 * s, y = k->tip_y + 22 * s;
+    if (x + w > W - 4 * s) x = W - 4 * s - w;
+    if (x < 4 * s) x = 4 * s;
+    if (y + h > H - 4 * s) y = k->tip_y - 8 * s - h;   /* no room below: above it */
+    kit_color(cr, k->c.card, 1);
+    kit_round_rect(cr, x, y, w, h, 7 * s);
+    cairo_fill(cr);
+    kit_color(cr, k->c.rule, 1);
+    cairo_set_line_width(cr, s);
+    kit_round_rect(cr, x + s / 2, y + s / 2, w - s, h - s, 7 * s);
+    cairo_stroke(cr);
+    kit_label(k, cr, x + pad, y + h / 2, w - 2 * pad, k->tip, false, 13, k->c.text);
+}
+
 bool kit_is_hover(const Kit *k, int kind, int index) {
     return k->hover_kind == kind && k->hover_index == index;
 }
@@ -468,4 +529,104 @@ void kit_gauge(Kit *k, cairo_t *cr, double x, double y, double w, double h, doub
         cairo_rectangle(cr, x + w * tick - 1 * k->ts, y - 2 * k->ts, 2 * k->ts, h + 4 * k->ts);
         cairo_fill(cr);
     }
+}
+
+/* ---- editing a line of text ---- */
+
+TextEditKey kit_edit_key(Kit *k, TextEdit *e, uint32_t keysym, const char *text, unsigned held) {
+    unsigned mods = held | (win_held(k->win) & FIELD_SHIFT);   /* the key callback's `held` has no Shift */
+    TextEditKey r = textedit_key(e, keysym, text, mods);
+    char buf[TEXTEDIT_MAX];
+    switch (r) {
+    case TE_COPY:
+    case TE_CUT:
+        if (!textedit_has_selection(e)) return r == TE_CUT ? TE_IGNORED : TE_MOVED;
+        textedit_selected(e, buf, WIN_COPY_MAX < sizeof(buf) ? WIN_COPY_MAX : sizeof(buf));
+        win_copy(k->win, buf);
+        if (r == TE_CUT) textedit_delete_selection(e);
+        return r == TE_CUT ? TE_EDITED : TE_MOVED;
+    case TE_PASTE:
+        if (!win_paste(k->win, buf, sizeof(buf))) return TE_IGNORED;   /* nothing there, or not text */
+        r = textedit_insert(e, buf) ? TE_EDITED : TE_FULL;
+        explicit_bzero(buf, sizeof(buf));
+        return r;
+    default:
+        return r;
+    }
+}
+
+/* Where each character begins is where a caret can go: the nearest of them to a pixel is where a click lands. */
+static size_t edit_index_at(cairo_t *cr, const TextEdit *e, double rel) {
+    size_t best = 0, at = 0;
+    double best_d = 1e30;
+    for (;;) {
+        int dir;
+        double d = pac_font_caret(cr, e->text, at, &dir) - rel;
+        if (d < 0) d = -d;
+        if (d < best_d) { best_d = d; best = at; }
+        if (at >= e->len) break;
+        at++;
+        while (at < e->len && ((unsigned char)e->text[at] & 0xC0) == 0x80) at++;
+    }
+    return best;
+}
+
+void kit_edit_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double w, double px, PacColor color, bool caret) {
+    double s = k->ts, h = px * s * 1.45;
+    kit_set_font(k, cr, false, px);
+    int dir;
+    double cx = pac_font_caret(cr, e->text, e->cursor, &dir), total = pac_font_width(cr, e->text), room = 3 * s;
+    /* Scrolled just enough to see the caret, and no further than the end of the text. */
+    if (cx - e->scroll > w - room) e->scroll = cx - w + room;
+    if (cx - e->scroll < 0) e->scroll = cx;
+    if (total - e->scroll < w - room) e->scroll = total - w + room;
+    if (e->scroll < 0 || total + room <= w) e->scroll = 0;
+    double x0 = x - e->scroll;
+    cairo_save(cr);
+    cairo_rectangle(cr, x - room, cy - h, w + 2 * room, 2 * h);
+    cairo_clip(cr);
+    if (textedit_has_selection(e)) {
+        size_t from, to;
+        textedit_range(e, &from, &to);
+        double a = pac_font_caret(cr, e->text, from, &dir), b = pac_font_caret(cr, e->text, to, &dir);
+        if (b < a) { double t = a; a = b; b = t; }
+        kit_color(cr, k->c.accent, 0.4);
+        cairo_rectangle(cr, x0 + a, cy - h / 2, b - a, h);
+        cairo_fill(cr);
+    }
+    kit_color(cr, color, 1);
+    cairo_move_to(cr, x0, cy + px * s * 0.36);
+    pac_font_text(cr, e->text, true);
+    cairo_new_path(cr);
+    if (caret) {
+        kit_color(cr, k->c.accent, 1);
+        cairo_rectangle(cr, x0 + cx - s, cy - h / 2, 2 * s, h);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+}
+
+bool kit_edit_pointer(Kit *k, TextEdit *e, double x, double w, double px, double pointer_x, int button) {
+    (void)w;
+    if (button == 3) {
+        bool was = e->dragging;
+        e->dragging = false;
+        return was;
+    }
+    if (button == 0 && !e->dragging) return false;
+    if (button != 0 && button != 1) return false;
+    cairo_surface_t *probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);   /* only to measure with: the pointer has no drawing of its own */
+    cairo_t *cr = cairo_create(probe);
+    kit_set_font(k, cr, false, px);
+    size_t at = edit_index_at(cr, e, pointer_x - (x - e->scroll));
+    cairo_destroy(cr);
+    cairo_surface_destroy(probe);
+    if (button == 1) {
+        textedit_click(e, at, pointer_x, kit_now_ms(), (k->win && (win_held(k->win) & FIELD_SHIFT)));
+        e->dragging = true;
+    } else {
+        textedit_set_cursor(e, at, true);   /* the pointer is held: the selection grows from where it began */
+    }
+    k->dirty = true;
+    return true;
 }
