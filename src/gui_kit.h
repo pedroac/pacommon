@@ -47,6 +47,7 @@ typedef struct {
 typedef struct {
     Win *win;
     cairo_font_face_t *regular, *bold;
+    cairo_font_face_t *symbols;   /* a Nerd Font of symbols, NULL if none is installed (kit_has_symbols) */
     double ts;              /* everything drawn is this many times its design size */
     double text_scale;
     UiOptions opt;
@@ -94,6 +95,10 @@ void kit_speech_tick(Kit *k);
 void kit_color(cairo_t *cr, PacColor c, double alpha);
 void kit_round_rect(cairo_t *cr, double x, double y, double w, double h, double r);
 void kit_set_font(Kit *k, cairo_t *cr, bool bold, double px);
+/* Whether a font of symbols (Symbols Nerd Font) is installed: without it kit_symbol draws nothing, and a window uses a word. */
+bool kit_has_symbols(const Kit *k);
+/* One symbol (a code point of a Nerd Font, as UTF-8) centered on (cx, cy), px high. */
+void kit_symbol(Kit *k, cairo_t *cr, double cx, double cy, double px, const char *glyph, PacColor c);
 /* Text with its middle at cy, fitted to max_w; returns its width. */
 double kit_label(Kit *k, cairo_t *cr, double x, double cy, double max_w, const char *s, bool bold, double px, PacColor c);
 double kit_label_width(Kit *k, cairo_t *cr, const char *s, bool bold, double px);

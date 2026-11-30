@@ -61,6 +61,9 @@ struct Win {
     struct wl_data_device *data_device;
     struct wl_data_offer *selection;   /* the clipboard */
     const char *selection_mime;        /* the kind of text it can give, NULL if none */
+    uint32_t input_serial;             /* of the last key or button press: what a copy to the clipboard is made with */
+    struct wl_data_source *copy_source;   /* what this window put in the clipboard, while it is still there */
+    char copy_text[WIN_COPY_MAX];
 
     struct xkb_context *xkb;
     struct xkb_keymap *keymap;
@@ -239,7 +242,8 @@ static void send_key(Win *w, uint32_t key) {
 static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key,
                          uint32_t state) {
     Win *w = data;
-    (void)k; (void)serial; (void)time;
+    (void)k; (void)time;
+    w->input_serial = serial;
     if (!w->xkb_state) return;
     if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
         if (key == w->repeat_key) w->repeat_due = REPEAT_NONE;
@@ -367,7 +371,8 @@ static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_f
 static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
                            uint32_t state) {
     Win *w = data;
-    (void)p; (void)serial; (void)time;
+    (void)p; (void)time;
+    w->input_serial = serial;
     if (state != WL_POINTER_BUTTON_STATE_PRESSED) {
         if (button == BTN_LEFT) w->handlers.pointer(w->data, w->px, w->py, 3);
         return;
@@ -465,6 +470,55 @@ static const struct wl_data_device_listener device_listener = {
     .data_offer = device_data_offer, .enter = device_enter, .leave = device_leave, .motion = device_motion,
     .drop = device_drop, .selection = device_selection,
 };
+
+/* What is put in the clipboard: whoever pastes asks for it by a file descriptor, and until another program copies something this
+ * window answers. */
+static void source_target(void *d, struct wl_data_source *s, const char *mime) { (void)d; (void)s; (void)mime; }
+static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) {
+    Win *w = data;
+    (void)mime;
+    if (s == w->copy_source) {
+        const char *p = w->copy_text;
+        size_t left = strlen(p);
+        while (left > 0) {
+            ssize_t n = write(fd, p, left);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            p += n;
+            left -= (size_t)n;
+        }
+    }
+    close(fd);
+}
+static void source_cancelled(void *data, struct wl_data_source *s) {
+    Win *w = data;
+    if (s == w->copy_source) {
+        w->copy_source = NULL;
+        explicit_bzero(w->copy_text, sizeof(w->copy_text));
+    }
+    wl_data_source_destroy(s);
+}
+static void source_dnd(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void source_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
+
+static const struct wl_data_source_listener source_listener = {
+    .target = source_target, .send = source_send, .cancelled = source_cancelled, .dnd_drop_performed = source_dnd,
+    .dnd_finished = source_dnd, .action = source_action,
+};
+
+bool win_copy(Win *w, const char *text) {
+    if (!w->data_manager || !w->data_device || !text || strlen(text) >= WIN_COPY_MAX) return false;
+    struct wl_data_source *src = wl_data_device_manager_create_data_source(w->data_manager);
+    if (!src) return false;
+    if (w->copy_source) wl_data_source_destroy(w->copy_source);   /* the new one replaces it */
+    snprintf(w->copy_text, sizeof(w->copy_text), "%s", text);
+    w->copy_source = src;
+    wl_data_source_add_listener(src, &source_listener, w);
+    for (int i = 0; text_mimes[i]; i++) wl_data_source_offer(src, text_mimes[i]);
+    wl_data_device_set_selection(w->data_device, src, w->input_serial);
+    wl_display_flush(w->display);
+    return true;
+}
 
 bool win_paste(Win *w, char *out, size_t size) {
     if (!w->selection || !w->selection_mime || size < 2) return false;
@@ -864,6 +918,7 @@ void win_destroy(Win *w) {
         free(wl_data_offer_get_user_data(w->selection));
         wl_data_offer_destroy(w->selection);
     }
+    if (w->copy_source) wl_data_source_destroy(w->copy_source);
     if (w->data_device) wl_data_device_release(w->data_device);
     if (w->data_manager) wl_data_device_manager_destroy(w->data_manager);
     if (w->xkb_state) xkb_state_unref(w->xkb_state);

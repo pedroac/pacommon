@@ -30,6 +30,8 @@ bool kit_init(Kit *k, const UiOptions *o) {
     k->regular = pac_font_load(o->font, PAC_FONTS_REGULAR, 0);
     k->bold = pac_font_load(NULL, PAC_FONTS_BOLD, 0);
     if (!k->regular) return false;
+    static const char *const symbol_fonts[] = { "SymbolsNerdFont-Regular.ttf", "SymbolsNerdFontMono-Regular.ttf", NULL };
+    k->symbols = pac_font_load(NULL, symbol_fonts, 0);   /* optional */
     if (o->speech) k->speaking = speech_open(app_name, o->language);
     const PacPalette *p = k->high ? &PAC_PALETTE_HIGH : &PAC_PALETTE_NORMAL;
     k->c.text = k->high ? p->text : (PacColor){ 1, 1, 1 };
@@ -47,9 +49,9 @@ bool kit_init(Kit *k, const UiOptions *o) {
 }
 
 void kit_destroy(Kit *k) {
-    cairo_font_face_t *faces[2] = { k->regular, k->bold };
+    cairo_font_face_t *faces[3] = { k->regular, k->bold, k->symbols };
     speech_close();
-    pac_font_finish(faces, 2);
+    pac_font_finish(faces, 3);
 }
 
 /* The smallest text is UI_TEXT_MM millimetres (times text_scale) where the screen says how large it is, held
@@ -215,6 +217,20 @@ void kit_round_rect(cairo_t *cr, double x, double y, double w, double h, double 
 void kit_set_font(Kit *k, cairo_t *cr, bool bold, double px) {
     cairo_set_font_face(cr, bold && k->bold ? k->bold : k->regular);
     cairo_set_font_size(cr, px * k->ts);
+}
+
+bool kit_has_symbols(const Kit *k) { return k->symbols != NULL; }
+
+void kit_symbol(Kit *k, cairo_t *cr, double cx, double cy, double px, const char *glyph, PacColor c) {
+    if (!k->symbols) return;
+    cairo_set_font_face(cr, k->symbols);
+    cairo_set_font_size(cr, px * k->ts);
+    cairo_text_extents_t e;
+    cairo_text_extents(cr, glyph, &e);
+    kit_color(cr, c, 1);
+    cairo_move_to(cr, cx - (e.x_bearing + e.width / 2), cy - (e.y_bearing + e.height / 2));
+    cairo_show_text(cr, glyph);
+    cairo_new_path(cr);
 }
 
 /* Draws text with its middle at cy, fitted to max_w; returns its width. */

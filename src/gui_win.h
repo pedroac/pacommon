@@ -68,6 +68,10 @@ void win_repeat(Win *w);
  * written to out. False if there is none, it is not text, it does not fit, or its owner does not answer
  * (which is waited for half a second at most). Wipe out when done: it may be a password. */
 bool win_paste(Win *w, char *out, size_t size);
+/* Puts text (shorter than WIN_COPY_MAX) in the clipboard, where it stays after the window ends only as long as this window is open (there is no
+ * clipboard manager here). It must be done in answer to a key or a click: the compositor refuses it otherwise. False if it cannot be. */
+#define WIN_COPY_MAX 1024
+bool win_copy(Win *w, const char *text);
 
 /* The evdev code of the key sent last and the xkb modifiers then, and what a key types with them in the layout in use
  * now (for text that is typed again after the layout changed; false if it types nothing). */
