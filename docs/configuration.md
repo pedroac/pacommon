@@ -8,7 +8,7 @@ palette, icon sources), but the application owns the file and passes the values 
 
 ## The file
 
-`<tool>.conf`, `key = value` lines, `#` starts a comment. Read from `/etc/pac/`, then
+`<tool>.conf`, `key = value` lines, `#` starts a comment (at the start of a line or after a space; a value may begin with `#`, as a color does). Read from `/etc/pac/`, then
 `~/.config/pac/` (or `$XDG_CONFIG_HOME/pac/`), then the current folder; each overrides the earlier,
 and command-line options override all of them. Settings come from these files only, never from
 environment variables. A wrong line is reported with its file and line and skipped. A line is at

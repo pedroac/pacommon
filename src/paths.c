@@ -76,6 +76,7 @@ bool paths_user_dir(const char *key, char *out, size_t size) {
     if (!paths_home(home, sizeof home) || !paths_config(config, sizeof config)) return false;
     snprintf(file, sizeof file, "%s/user-dirs.dirs", config);
 
+    out[0] = '\0';   /* nothing found leaves it empty, not the caller's old bytes */
     char want[48];
     snprintf(want, sizeof want, "XDG_%s_DIR=", key);
     bool found = false;

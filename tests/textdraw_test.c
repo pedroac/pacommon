@@ -262,6 +262,69 @@ static void test_caret(cairo_font_face_t *latin) {
     done(c);
 }
 
+/* pac_font_fit and pac_font_nearest bisect and lay out once: the same answers as trying every place, which is what these do. */
+static void fit_slowly(cairo_t *cr, const char *text, double max_w, bool keep_end, char *out, size_t size) {
+    snprintf(out, size, "%s", text);
+    if (pac_font_width(cr, out) <= max_w) return;
+    char tmp[512];
+    snprintf(tmp, sizeof tmp, "%s", text);
+    for (;;) {
+        if (keep_end) {
+            size_t skip = pac_text_next_cluster(tmp, 0);
+            memmove(tmp, tmp + skip, strlen(tmp + skip) + 1);
+            snprintf(out, size, "\xE2\x80\xA6%s", tmp);
+        } else {
+            tmp[pac_text_prev_cluster(tmp, strlen(tmp))] = '\0';
+            snprintf(out, size, "%s\xE2\x80\xA6", tmp);
+        }
+        if (!tmp[0] || pac_font_width(cr, out) <= max_w) return;
+    }
+}
+
+static size_t nearest_slowly(cairo_t *cr, const char *text, double x) {
+    size_t best = 0, at = 0, len = strlen(text);
+    double best_d = 1e30;
+    for (;;) {
+        double d = fabs(pac_font_caret(cr, text, at, NULL) - x);
+        if (d < best_d) { best_d = d; best = at; }
+        if (at >= len) return best;
+        at++;
+        while (at < len && ((unsigned char)text[at] & 0xC0) == 0x80) at++;
+    }
+}
+
+static void same_as_slowly(cairo_t *cr) {
+    static const char *const texts[] = {
+        "", "x", "A long line of text that cannot fit in a narrow place",
+        "Caf\xC3\xA9 e\xCC\x81t\xC3\xA9 \xF0\x9F\x87\xB5\xF0\x9F\x87\xB9 end",
+        "abc \xD7\x90\xD7\x91\xD7\x92 \xD7\x93\xD7\x94 def",       /* left to right with Hebrew in it */
+    };
+    for (size_t t = 0; t < sizeof texts / sizeof *texts; t++) {
+        double w = pac_font_width(cr, texts[t]);
+        int fits = 0, places = 0;
+        for (double max_w = 0; max_w < w + 20; max_w += 7)
+            for (int end = 0; end < 2; end++) {
+                char a[256], b[256];
+                pac_font_fit(cr, texts[t], max_w, end, a, sizeof a);
+                fit_slowly(cr, texts[t], max_w, end, b, sizeof b);
+                fits += strcmp(a, b) != 0;
+            }
+        for (double x = -15; x < w + 15; x += 2.5) places += pac_font_nearest(cr, texts[t], x) != nearest_slowly(cr, texts[t], x);
+        CHECK(fits == 0);
+        CHECK(places == 0);
+    }
+}
+
+static void test_bisected(cairo_font_face_t *latin) {
+    Canvas c = canvas(latin, 30);
+    same_as_slowly(c.cr);
+    cairo_font_face_t *toy = cairo_toy_font_face_create("sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_face(c.cr, toy);
+    CHECK(pac_font_nearest(c.cr, "Hello", -5) == 0 && pac_font_nearest(c.cr, "Hello", 1e6) == 5 && pac_font_nearest(c.cr, "", 3) == 0);
+    cairo_font_face_destroy(toy);
+    done(c);
+}
+
 static void test_language(cairo_font_face_t *latin) {
     /* The language only changes how things are drawn where it matters; it never makes a text vanish. */
     Canvas c = canvas(latin, 40);
@@ -299,6 +362,7 @@ int main(void) {
         test_scripts(latin);
         test_fit_and_cut(latin);
         test_caret(latin);
+        test_bisected(latin);
         test_language(latin);
     }
     cairo_font_face_t *mine[] = { latin, again };               /* both are the caller's, and finish destroys them */

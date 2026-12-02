@@ -65,6 +65,10 @@ void pac_font_show(cairo_t *cr, const char *utf8);
  * direction of the language (pac_font_set_language). */
 double pac_font_caret(cairo_t *cr, const char *utf8, size_t at, int *dir);
 
+/* The byte offset (a boundary between characters) of utf8 where the caret of pac_font_caret is nearest to x pixels from where the line starts:
+ * where a click lands. */
+size_t pac_font_nearest(cairo_t *cr, const char *utf8, double x);
+
 /* Marks what an input method is composing in a line that was drawn from x0 with its baseline at `baseline`: the last
  * `composing` bytes of `shown`, underlined with a line `thick` thick in the current color, and with a line twice as
  * thick under the part that the input method is on, from byte `begin` to `end` of it (equal, or -1: none). Returns the

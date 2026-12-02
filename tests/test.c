@@ -11,6 +11,9 @@
 #include "layout_detect.h"
 #include "layout_text.h"
 #include "length.h"
+#include "loop.h"
+#include <poll.h>
+#include "cmdjob.h"
 #include "palette.h"
 #include "setting.h"
 #include "md5.h"
@@ -123,6 +126,16 @@ static void test_config_file(void) {
     CHECK(pac_config_load_file("t", path, collect, &s) == 0 && s.count == 1);
 
     CHECK(pac_config_load_file("t", "/nonexistent/x.conf", collect, &s) == -1);
+
+    /* A value may begin with '#' (a color); a '#' after a space still starts a note, and one inside a word is part of it. */
+    write_file(path, "color = #3b82f6\nnote = #fff  # white\nword = a#b\n#off = 1\n  # indented = 2\nplain = 1 # one\n");
+    s.count = 0;
+    CHECK(pac_config_load_file("t", path, collect, &s) == 0 && s.count == 4);
+    CHECK_STR(s.values[0], "#3b82f6");
+    CHECK_STR(s.values[1], "#fff");
+    CHECK_STR(s.values[2], "a#b");
+    CHECK_STR(s.keys[3], "plain");
+    CHECK_STR(s.values[3], "1");
 }
 
 static void test_config_path(void) {
@@ -143,6 +156,10 @@ static void test_config_path(void) {
     setenv("XDG_CONFIG_HOME", "/xdg", 1);
     CHECK(pac_config_path("/etc", "tool", 1, path, sizeof path));
     CHECK_STR(path, "/xdg/pac/tool.conf");
+
+    setenv("XDG_CONFIG_HOME", "relative", 1);   /* a relative one is ignored, as in paths.c */
+    CHECK(pac_config_path("/etc", "tool", 1, path, sizeof path));
+    CHECK_STR(path, "/home/u/.config/pac/tool.conf");
 
     /* An empty XDG_CONFIG_HOME counts as unset; with no HOME either there is no location. */
     setenv("XDG_CONFIG_HOME", "", 1);
@@ -1179,6 +1196,16 @@ static void test_layout_detect(void) {
     write_text(path, "FONT=default8x16\nKEYMAP=pt-latin9\n");
     CHECK(layout_detect(etc, known, 3, &l) && strcmp(l.layout, "pt") == 0);
 
+    /* Xorg configuration: by the order of the names, the last that says a layout wins. */
+    char xa[500], xb[500];
+    snprintf(xa, sizeof xa, "%s/X11/xorg.conf.d/10-a.conf", etc);
+    snprintf(xb, sizeof xb, "%s/X11/xorg.conf.d/20-b.conf", etc);
+    write_text(xa, "Option \"XkbLayout\" \"us\"\n");
+    write_text(xb, "Option \"XkbLayout\" \"de\"\n");
+    CHECK(layout_detect(etc, known, 3, &l) && strcmp(l.layout, "de") == 0);
+    unlink(xa);
+    unlink(xb);
+
     snprintf(path, sizeof path, "%s/default/keyboard", etc);
     write_text(path, "XKBLAYOUT=\"gb\"\n");
     CHECK(layout_detect(etc, known, 3, &l) && strcmp(l.layout, "gb") == 0);
@@ -1210,6 +1237,56 @@ static void test_paths_homes(void) {
     unsetenv("XDG_CACHE_HOME"); unsetenv("XDG_DATA_HOME"); unsetenv("HOME");
     CHECK(!paths_cache(out, sizeof out) && !paths_data_home(out, sizeof out));
     unsetenv("XDG_STATE_HOME"); unsetenv("XDG_DATA_HOME");
+}
+
+static int loop_calls;
+static int loop_fds[2][2];
+
+static void loop_handler(void *ctx, uint32_t events) {
+    (void)events;
+    loop_calls++;
+    loop_remove(loop_fds[*(int *)ctx ? 0 : 1][0]);   /* each removes the other */
+}
+
+/* A command that closes its output and goes on is not waited for: job_read comes back, and it can be given up. */
+static void test_job_closed_output(void) {
+    Job j;
+    job_init(&j, 64);
+    char *argv[] = { "sh", "-c", "echo hi; exec >&-; sleep 5", NULL };
+    CHECK(job_start(&j, argv, NULL, false, 0));
+    long long start = job_now_ms();
+    bool ok = false;
+    int ended = 0;
+    while (!ended && job_now_ms() - start < 300) {
+        struct pollfd p = { .fd = j.fd, .events = POLLIN };
+        poll(&p, 1, 20);
+        if (p.revents) ended = job_read(&j, &ok);
+    }
+    CHECK(!ended && job_running(&j) && j.len == 3);
+    job_kill(&j);
+    CHECK(job_now_ms() - start < 2000);
+    job_free(&j);
+}
+
+static void test_loop_remove(void) {
+    /* Two fds ready at once, each handler removing the other's: the one that is removed must not be called, after it was removed. */
+    static int one = 1, zero = 0;
+    CHECK(loop_init() == 0 && pipe(loop_fds[0]) == 0 && pipe(loop_fds[1]) == 0);
+    CHECK(write(loop_fds[0][1], "x", 1) == 1 && write(loop_fds[1][1], "x", 1) == 1);
+    CHECK(loop_add(loop_fds[0][0], 1, loop_handler, &zero) == 0 && loop_add(loop_fds[1][0], 1, loop_handler, &one) == 0);
+    CHECK(loop_add(-1, 1, loop_handler, &one) == -1 && loop_add(1 << 20, 1, loop_handler, &one) == -1);
+    CHECK(loop_wait(100) == 0 && loop_calls == 1);
+    for (int i = 0; i < 2; i++) { close(loop_fds[i][0]); close(loop_fds[i][1]); }
+}
+
+static void test_paths_user_dir_unknown_key(void) {
+    /* A key with no line and no English fallback must leave an empty answer, not read the caller's bytes. */
+    char out[16];
+    memset(out, 'x', sizeof out);   /* no NUL in it */
+    setenv("HOME", "/nonexistent-home", 1);
+    setenv("XDG_CONFIG_HOME", "/nonexistent-config", 1);
+    CHECK(!paths_user_dir("TEMPLATES", out, sizeof out) && out[0] == '\0');
+    unsetenv("XDG_CONFIG_HOME"); unsetenv("HOME");
 }
 
 static void test_hex_color(void) {
@@ -1259,6 +1336,7 @@ static void test_utf8_plain(void) {
     CHECK(!utf8_plain("\xC0\x80", 2) && !utf8_plain("\xED\xA0\x80", 3) && !utf8_plain("\xF4\x90\x80\x80", 4));
     CHECK(utf8_plain("ab\xC3\xA9", 2));                                    /* only n bytes are looked at: not past them */
     CHECK(!utf8_plain("\xE2\x82\xAC", 2));                                /* a sequence cut by n is not whole */
+    CHECK(!utf8_plain("\xC2\x9B", 2) && utf8_plain("\xC2\xA0", 2));      /* a C1 control (CSI) is refused, a no-break space is text */
     CHECK(utf8_plain("a\0b", 3) == false);                                 /* a NUL is a control character */
 }
 
@@ -1813,6 +1891,13 @@ static void test_thumbnail(void) {
     /* One that was written with a fractional time and no size, as some desktops do, is good while the second is the same. */
     put_file(out, PNG_FRAC, sizeof(PNG_FRAC));
     CHECK(thumb_valid(out, 1789507402, 1) && !thumb_valid(out, 1789507403, 1));
+    /* A time that is no long long (the cast would be undefined) is refused, not converted. */
+    {
+        static const unsigned char head[] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 18, 't', 'E', 'X', 't',
+            'T', 'h', 'u', 'm', 'b', ':', ':', 'M', 'T', 'i', 'm', 'e', 0, '1', 'e', '3', '0', '0', 0, 0, 0, 0 };
+        put_file(out, head, sizeof head);
+        CHECK(!thumb_valid(out, 0, 1));
+    }
 
     /* The kind of a file, from a database (a small one of ours), and what makes its thumbnails. */
     char data[400], mime[500], thumbers[500], list[600];
@@ -2075,6 +2160,7 @@ static void test_textedit(void) {
     CHECK(textedit_set(&e, big, false));
     CHECK(textedit_key(&e, 'b', "b", 0) == TE_EDITED);
     CHECK(textedit_key(&e, 'c', "c", 0) == TE_FULL && e.len == TEXTEDIT_MAX - 1);
+    CHECK(textedit_key(&e, 'c', "\n", 0) == TE_IGNORED && textedit_key(&e, 'c', "\xC2\x9B", 0) == TE_IGNORED);   /* not text: not "full" */
     CHECK(textedit_selected(&e, out, 4) == 0);      /* nothing is selected: nothing copied; a small buffer is fine */
 }
 
@@ -2158,6 +2244,9 @@ int main(void) {
     test_utf8_helpers();
     test_hex_color();
     test_paths_homes();
+    test_paths_user_dir_unknown_key();
+    test_loop_remove();
+    test_job_closed_output();
     test_language();
     test_atomic_write();
     test_random_input();

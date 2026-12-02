@@ -105,11 +105,26 @@ HAVE_IMAGE := $(shell pkg-config --exists $(IMAGE_PKGS) 2>/dev/null && echo 1)
 IMAGE_CFLAGS := $(shell pkg-config --cflags $(IMAGE_PKGS) 2>/dev/null)
 IMAGE_LIBS := $(shell pkg-config --libs $(IMAGE_PKGS) 2>/dev/null)
 
-build/pacimage-test: tests/pacimage_test.c src/pacimage.c | build
+build/pacimage-test: tests/pacimage_test.c src/pacimage.c src/img_common.h | build
 	$(CC) $(ALL_CFLAGS) $(IMAGE_CFLAGS) $(ALL_LDFLAGS) $^ -o $@ $(IMAGE_LIBS)
 
-test: build/test $(if $(HAVE_IMAGE),build/pacimage-test) $(if $(HAVE_TEXT),build/text-test build/text-test-plain) $(if $(HAVE_DRAW),build/textdraw-test build/textdraw-test-plain)
+# The pictures drawn with Cairo (gui_img.c, icon_theme.c): built and tested where their libraries are installed.
+PICTURE_PKGS = cairo libjpeg libwebp
+HAVE_PICTURE := $(shell pkg-config --exists $(PICTURE_PKGS) 2>/dev/null && echo 1)
+PICTURE_CFLAGS := $(shell pkg-config --cflags $(PICTURE_PKGS) 2>/dev/null)
+PICTURE_LIBS := $(shell pkg-config --libs $(PICTURE_PKGS) 2>/dev/null)
+PICTURE_SRCS = tests/picture_test.c src/gui_img.c src/icon_theme.c src/paths.c
+
+build/picture-test: $(PICTURE_SRCS) src/img_common.h | build
+	$(CC) $(filter-out -MMD -MP,$(ALL_CFLAGS)) $(PICTURE_CFLAGS) $(ALL_LDFLAGS) $(PICTURE_SRCS) -o $@ $(PICTURE_LIBS)
+
+test: build/test $(if $(HAVE_PICTURE),build/picture-test) $(if $(HAVE_IMAGE),build/pacimage-test) $(if $(HAVE_TEXT),build/text-test build/text-test-plain) $(if $(HAVE_DRAW),build/textdraw-test build/textdraw-test-plain)
 	./build/test
+ifeq ($(HAVE_PICTURE),1)
+	./build/picture-test
+else
+	@echo "gui_img and icon_theme not tested: Cairo, libjpeg or libwebp not found by pkg-config"
+endif
 ifeq ($(HAVE_IMAGE),1)
 	./build/pacimage-test
 else
@@ -133,6 +148,10 @@ sanitize:
 	mkdir -p build
 	$(CC) -g -fsanitize=address,undefined -Isrc $(SRCS) tests/test.c -o build/test-sanitize -lm
 	./build/test-sanitize
+ifeq ($(HAVE_PICTURE),1)
+	$(CC) -g -fsanitize=address,undefined -Isrc $(PICTURE_CFLAGS) $(PICTURE_SRCS) -o build/picture-test-sanitize $(PICTURE_LIBS) -lm
+	./build/picture-test-sanitize
+endif
 ifeq ($(HAVE_IMAGE),1)
 	$(CC) -g -fsanitize=address,undefined -Isrc $(IMAGE_CFLAGS) src/pacimage.c tests/pacimage_test.c -o build/pacimage-test-sanitize $(IMAGE_LIBS)
 	./build/pacimage-test-sanitize

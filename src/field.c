@@ -7,31 +7,6 @@ void field_clear(Field *f) {
     explicit_bzero(f, sizeof(*f));
 }
 
-/* Length of the well-formed UTF-8 sequence at s (at most max bytes), or 0 if there is none. */
-static size_t utf8_len(const char *s, size_t max) {
-    const unsigned char *u = (const unsigned char *)s;
-    if (max == 0) return 0;
-
-    size_t n = 0;
-    unsigned char lo = 0x80, hi = 0xBF;
-    if (u[0] < 0x80) return 1;
-    else if (u[0] >= 0xC2 && u[0] <= 0xDF) n = 2;
-    else if (u[0] == 0xE0) { n = 3; lo = 0xA0; }
-    else if (u[0] >= 0xE1 && u[0] <= 0xEC) n = 3;
-    else if (u[0] == 0xED) { n = 3; hi = 0x9F; }
-    else if (u[0] >= 0xEE && u[0] <= 0xEF) n = 3;
-    else if (u[0] == 0xF0) { n = 4; lo = 0x90; }
-    else if (u[0] >= 0xF1 && u[0] <= 0xF3) n = 4;
-    else if (u[0] == 0xF4) { n = 4; hi = 0x8F; }
-    else return 0;
-
-    if (max < n) return 0;
-    if (u[1] < lo || u[1] > hi) return 0;
-    for (size_t i = 2; i < n; i++)
-        if (u[i] < 0x80 || u[i] > 0xBF) return 0;
-    return n;
-}
-
 /* The invariants every function keeps and relies on. A field that breaks them (it was written to
  * directly, or is uninitialized memory) is wiped rather than trusted. */
 static bool sane(const Field *f) {
@@ -45,9 +20,10 @@ bool field_append_key(Field *f, const char *utf8, uint32_t key, uint32_t mods) {
     if (n >= FIELD_MAX - f->len) return false;   /* written so that it cannot overflow */
 
     /* A key types one character; anything longer is kept as plain characters. */
-    bool single = n > 0 && utf8_len(utf8, n) == n;
+    uint32_t cp;
+    bool single = n > 0 && (size_t)utf8_decode(utf8, &cp) == n;
     for (size_t i = 0; i < n;) {
-        size_t c = utf8_len(utf8 + i, n - i);
+        size_t c = (size_t)utf8_decode(utf8 + i, &cp);   /* never reads past the NUL, so never past n */
         if (c == 0) c = 1;   /* not UTF-8: keep the byte as it is */
         f->typed[f->count++] = (Typed){ single ? key : 0, single ? mods : 0, (unsigned char)c };
         i += c;
@@ -140,7 +116,7 @@ bool field_retype(Field *f, FieldTranslate translate, void *data) {
             now[sizeof(now) - 1] = '\0';   /* a callback that does not end its text */
             size_t m = strlen(now);
             if (m > 0 && (unsigned char)now[0] >= 0x20 && (unsigned char)now[0] != 0x7f &&
-                utf8_len(now, m) == m) {
+                (size_t)utf8_decode(now, &(uint32_t){0}) == m) {
                 piece = now;
                 n = m;
             }

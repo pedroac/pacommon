@@ -36,7 +36,8 @@ typedef struct {
     void (*pointer)(void *data, double x, double y, int button);
     /* The wheel: pixels, positive down. */
     void (*scroll)(void *data, double dy);
-    /* The size or the scale changed, or the window has just appeared: draw again. */
+    /* The size or the scale changed, or the window has just appeared: draw again. It can also be called before the compositor has given the
+     * window its size: draw only when win_ready. */
     void (*redraw)(void *data);
     /* Asked once, before the window is made: how much the design size (win_create's width and height) is multiplied
      * by. The three lengths are of the screen the window will most likely be on: logical pixels per millimetre,

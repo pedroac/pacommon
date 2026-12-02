@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #ifdef PACOMMON_I18N
 #include PACOMMON_I18N
 #else
@@ -135,13 +138,13 @@ static bool find_named(const char *name, int px, char *path, size_t size, bool *
     const char *order[10];
     int orders = size_order(px, order, 10);
     char file[128];
-    static const char *const variants[] = { "%s", "%s-symbolic" };
+    static const char *const suffix[] = { "", "-symbolic" };
     for (int t = 0; t < theme_count; t++)
         for (int r = 0; r < root_count; r++) {
             char base[PATHS_LEN * 3];
             if (snprintf(base, sizeof base, "%s/%s", roots[r], themes[t]) >= (int)sizeof base || access(base, X_OK) != 0) continue;
             for (int v = 0; v < 2; v++) {
-                snprintf(file, sizeof file, variants[v], name);
+                snprintf(file, sizeof file, "%s%s", name, suffix[v]);
                 if (v == 1)                              /* Adwaita: <theme>/symbolic/<context>/ */
                     for (size_t c = 0; c < sizeof contexts / sizeof *contexts; c++) {
                         int w = snprintf(path, size, "%s/symbolic/%s/%s.svg", base, contexts[c], file);
@@ -172,15 +175,18 @@ static bool find_named(const char *name, int px, char *path, size_t size, bool *
                 return true;
             }
         }
-    /* The folder old applications put their icons in. */
+    /* The folder old applications put their icons in: in each of the data folders, and where the icon theme specification says it is. */
+    PathList list;
+    paths_data(&list);
     static const char *const ext[] = { "png", "svg" };
-    for (int e = 0; e < 2; e++) {
-        snprintf(path, size, "/usr/share/pixmaps/%s.%s", name, ext[e]);
-        if (exists(path)) {
-            *symbolic = false;
-            return true;
+    for (int d = 0; d <= list.count; d++)
+        for (int e = 0; e < 2; e++) {
+            int w = snprintf(path, size, "%s/pixmaps/%s.%s", d < list.count ? list.dir[d] : "/usr/share", name, ext[e]);
+            if (w < (int)size && exists(path)) {
+                *symbolic = false;
+                return true;
+            }
         }
-    }
     return false;
 }
 
@@ -206,23 +212,41 @@ static bool find(const char *alt, int px, char *path, size_t size, bool *symboli
 
 /* ---- making the picture ---- */
 
-static cairo_surface_t *load_png(const char *path, int px) {
-    cairo_surface_t *png = cairo_image_surface_create_from_png(path);
-    int w = cairo_image_surface_get_width(png), h = cairo_image_surface_get_height(png);
+/* The size a PNG says it has (its IHDR, at bytes 16 to 23), read before cairo allocates for it. */
+static bool png_size_ok(const char *path) {
+    unsigned char head[24];
+    FILE *f = fopen(path, "rb");
+    size_t got = f ? fread(head, 1, sizeof head, f) : 0;
+    if (f) fclose(f);
+    if (got != sizeof head || memcmp(head, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
+    unsigned long w = (unsigned long)head[16] << 24 | head[17] << 16 | head[18] << 8 | head[19];
+    unsigned long h = (unsigned long)head[20] << 24 | head[21] << 16 | head[22] << 8 | head[23];
+    return w >= 1 && h >= 1 && w <= 4096 && h <= 4096;
+}
+
+/* The picture made to fit a square of px, in its middle; NULL if cairo could not read it. The picture is destroyed. */
+static cairo_surface_t *fit_square(cairo_surface_t *img, int px) {
     cairo_surface_t *s = NULL;
-    if (cairo_surface_status(png) == CAIRO_STATUS_SUCCESS && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
-        s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
-        cairo_t *cr = cairo_create(s);
-        double k = (double)px / (w > h ? w : h);
-        cairo_translate(cr, (px - w * k) / 2, (px - h * k) / 2);
-        cairo_scale(cr, k, k);
-        cairo_set_source_surface(cr, png, 0, 0);
-        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
-        cairo_paint(cr);
-        cairo_destroy(cr);
+    if (cairo_surface_status(img) == CAIRO_STATUS_SUCCESS) {
+        int w = cairo_image_surface_get_width(img), h = cairo_image_surface_get_height(img);
+        if (w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+            s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
+            cairo_t *cr = cairo_create(s);
+            double k = (double)px / (w > h ? w : h);
+            cairo_translate(cr, (px - w * k) / 2, (px - h * k) / 2);
+            cairo_scale(cr, k, k);
+            cairo_set_source_surface(cr, img, 0, 0);
+            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+            cairo_paint(cr);
+            cairo_destroy(cr);
+        }
     }
-    cairo_surface_destroy(png);
+    cairo_surface_destroy(img);
     return s;
+}
+
+static cairo_surface_t *load_png(const char *path, int px) {
+    return png_size_ok(path) ? fit_square(cairo_image_surface_create_from_png(path), px) : NULL;
 }
 
 static long long now_ms(void) {
@@ -243,26 +267,11 @@ static cairo_status_t mem_png_read(void *closure, unsigned char *data, unsigned 
 
 static cairo_surface_t *decode_output(const unsigned char *buf, size_t len, int px) {
     MemPng m = { buf, len, 0 };
-    cairo_surface_t *img = cairo_image_surface_create_from_png_stream(mem_png_read, &m);
-    int w = cairo_image_surface_get_width(img), h = cairo_image_surface_get_height(img);
-    if (cairo_surface_status(img) != CAIRO_STATUS_SUCCESS || w <= 0 || h <= 0) {
-        cairo_surface_destroy(img);
-        return NULL;
-    }
-    cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
-    cairo_t *cr = cairo_create(s);
-    double k = (double)px / (w > h ? w : h);
-    cairo_translate(cr, (px - w * k) / 2, (px - h * k) / 2);
-    cairo_scale(cr, k, k);
-    cairo_set_source_surface(cr, img, 0, 0);
-    cairo_paint(cr);
-    cairo_destroy(cr);
-    cairo_surface_destroy(img);
-    return s;
+    return fit_square(cairo_image_surface_create_from_png_stream(mem_png_read, &m), px);
 }
 
 /* SVG is drawn by rsvg-convert, run for the purpose and gone again, as pacbar does it: started
- * without a shell and with an absolute path, its PNG read on a pipe within a time and a size
+ * without a shell (found in PATH, given an absolute path to read), its PNG read on a pipe within a time and a size
  * limit; a tool that hangs or never stops writing is killed and the icon is missing. */
 static cairo_surface_t *render_svg(const char *path, int px) {
     char dim[16];
@@ -310,9 +319,10 @@ static cairo_surface_t *render_svg(const char *path, int px) {
         struct pollfd p = { .fd = fds[0], .events = POLLIN };
         int r = left > 0 ? poll(&p, 1, (int)left) : 0;
         if (r < 0 && errno == EINTR) continue;
-        ssize_t n = r > 0 ? read(fds[0], buf + len, SVG_OUT_MAX - len) : -1;
+        if (r <= 0) { ok = false; break; }   /* too late (or poll failed) */
+        ssize_t n = read(fds[0], buf + len, SVG_OUT_MAX - len);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0 || (n > 0 && (len += (size_t)n) == SVG_OUT_MAX)) ok = false;   /* too late, or too much */
+        if (n < 0 || (n > 0 && (len += (size_t)n) == SVG_OUT_MAX)) ok = false;   /* an error, or too much */
         if (n <= 0) break;
     }
     close(fds[0]);

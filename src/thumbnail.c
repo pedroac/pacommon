@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "thumbnail.h"
+#include "fileuri.h"
 #include "atomic_file.h"
 #include "md5.h"
 #include "paths.h"
@@ -25,23 +26,7 @@ int thumb_pixels(ThumbSize s) { return s == THUMB_NORMAL ? 128 : s == THUMB_LARG
 const char *thumb_size_name(ThumbSize s) { return s == THUMB_NORMAL ? "normal" : s == THUMB_LARGE ? "large" : s == THUMB_XLARGE ? "x-large" : "xx-large"; }
 
 bool thumb_uri(const char *path, char *out, size_t size) {
-    static const char hex[] = "0123456789ABCDEF";
-    if (path[0] != '/' || size < 9) return false;
-    memcpy(out, "file://", 7);
-    size_t n = 7;
-    for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
-        bool plain = isalnum(*p) || strchr("-._~!$&'()*+,;=:@/", *p) != NULL;   /* what GLib's g_filename_to_uri leaves as it is */
-        if (n + (plain ? 1 : 3) >= size) return false;
-        if (plain) {
-            out[n++] = (char)*p;
-        } else {
-            out[n++] = '%';
-            out[n++] = hex[*p >> 4];
-            out[n++] = hex[*p & 15];
-        }
-    }
-    out[n] = '\0';
-    return true;
+    return fileuri_write(path, "-._~!$&'()*+,;=:@/", out, size);   /* what GLib's g_filename_to_uri leaves as it is */
 }
 
 bool thumb_cache_dir(char *out, size_t size) {
@@ -118,7 +103,7 @@ bool thumb_valid(const char *png_path, time_t mtime, off_t size) {
     if (!thumb_png_text(head, (size_t)n, "Thumb::MTime", value, sizeof(value))) return false;
     char *end;
     double m = strtod(value, &end);   /* some write "1789507402.000000" */
-    if (end == value || (long long)m != (long long)mtime) return false;
+    if (end == value || !(m > -1e18 && m < 1e18) || (long long)m != (long long)mtime) return false;   /* the cast is undefined out of range or for NaN */
     if (thumb_png_text(head, (size_t)n, "Thumb::Size", value, sizeof(value))) {
         long long s = strtoll(value, &end, 10);
         if (end == value || s != (long long)size) return false;
@@ -385,6 +370,8 @@ bool thumb_thumbnailer(const char *mime, char *exec, size_t size) {
         snprintf(folder, sizeof(folder), "%s/thumbnailers", dirs.dir[d]);
         DIR *dp = opendir(folder);
         if (!dp) continue;
+        char best[256] = "";   /* of the files that do, the first by name: readdir's order is the disk's, and the answer must not depend on it */
+        bool have = false;
         struct dirent *de;
         while ((de = readdir(dp))) {
             size_t nl = strlen(de->d_name);
@@ -404,15 +391,17 @@ bool thumb_thumbnailer(const char *mime, char *exec, size_t size) {
                 if (!next) break;
                 line = next + 1;
             }
-            bool ok = exec_line && types && list_has(types, mime) && (!try_exec || program_exists(try_exec)) && strlen(exec_line) < size;
-            if (ok) snprintf(exec, size, "%s", exec_line);
-            free(text);
+            bool ok = exec_line && types && list_has(types, mime) && (!try_exec || program_exists(try_exec)) && strlen(exec_line) < size &&
+                      (!have || strcmp(de->d_name, best) < 0);
             if (ok) {
-                closedir(dp);
-                return true;
+                snprintf(exec, size, "%s", exec_line);
+                snprintf(best, sizeof(best), "%s", de->d_name);
+                have = true;
             }
+            free(text);
         }
         closedir(dp);
+        if (have) return true;
     }
     return false;
 }

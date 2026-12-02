@@ -147,6 +147,21 @@
 #define PAC_TEXTINPUT_TEXT_MAX 1024
 #endif
 
+/* The most window sizes the compositor may ask for, each way, in pixels: more is refused (sizes are multiplied by the scale, and a buffer that large is an error). */
+#ifndef WIN_SIZE_MAX
+#define WIN_SIZE_MAX 16384
+#endif
+
+/* The highest file descriptor loop_add takes (the handlers are a table indexed by it). */
+/* How long job_read waits, after a command has closed its output, for it to end, before it returns to its caller (who keeps the deadline). */
+#ifndef JOB_EXIT_WAIT_MS
+#define JOB_EXIT_WAIT_MS 10
+#endif
+
+#ifndef LOOP_FDS_MAX
+#define LOOP_FDS_MAX 256
+#endif
+
 /* The most bytes of a list of files that the clipboard or a drop carries, either way (a thousand paths of a hundred bytes are 100 KB). */
 #ifndef WIN_FILES_MAX
 #define WIN_FILES_MAX 262144

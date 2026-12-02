@@ -36,6 +36,22 @@ static const char *shown(const char *s, char *out, size_t size) {
     return out;
 }
 
+/* Where a comment starts: a '#' at the start of the line or after a space or tab, but not the first character of a value, so that
+ * "color = #3b82f6" keeps its color and "color = #3b82f6  # blue" loses only the note. -1 if there is none. */
+static int comment_start(const char *line) {
+    const char *eq = strchr(line, '=');
+    for (const char *p = line; *p; p++) {
+        if (*p != '#' || (p != line && !isspace((unsigned char)p[-1]))) continue;
+        if (eq && p > eq) {
+            const char *q = eq + 1;
+            while (isspace((unsigned char)*q)) q++;
+            if (p == q) continue;   /* the value begins with it */
+        }
+        return (int)(p - line);
+    }
+    return -1;
+}
+
 enum { LINE_OK, LINE_LONG, LINE_NUL, LINE_END };
 
 /* Reads one line into line, without its newline. A line that does not fit, or that has a NUL in it
@@ -92,8 +108,8 @@ int pac_config_load_file(const char *prog, const char *path, PacConfigHandler ha
             skipped++;
             continue;
         }
-        char *hash = strchr(line, '#');
-        if (hash) *hash = '\0';
+        int hash = comment_start(line);
+        if (hash >= 0) line[hash] = '\0';
         char *text = trim(line);
         if (!*text) continue;
 
@@ -123,8 +139,8 @@ bool pac_config_path(const char *sysconfdir, const char *prog, int which, char *
     const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
     int len;
     if (which == 0) len = snprintf(path, size, "%s/pac/%s.conf", sysconfdir ? sysconfdir : SYSCONFDIR, prog);
-    else if (which == 1 && xdg && *xdg) len = snprintf(path, size, "%s/pac/%s.conf", xdg, prog);
-    else if (which == 1 && home && *home) len = snprintf(path, size, "%s/.config/pac/%s.conf", home, prog);
+    else if (which == 1 && xdg && xdg[0] == '/') len = snprintf(path, size, "%s/pac/%s.conf", xdg, prog);
+    else if (which == 1 && home && home[0] == '/') len = snprintf(path, size, "%s/.config/pac/%s.conf", home, prog);
     else if (which == 2) len = snprintf(path, size, "%s.conf", prog);
     else return false;
     return len > 0 && (size_t)len < size;

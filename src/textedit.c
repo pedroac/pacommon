@@ -195,6 +195,7 @@ TextEditKey textedit_key(TextEdit *e, uint32_t sym, const char *text, unsigned m
         }
     }
     if (ctrl || alt || logo || !text || !text[0] || (unsigned char)text[0] < 0x20 || text[0] == 0x7f) return TE_IGNORED;
+    if (!utf8_plain(text, strlen(text))) return TE_IGNORED;   /* not text (or has a control character): it is not that there is no room */
     return textedit_insert(e, text) ? TE_EDITED : TE_FULL;
 }
 

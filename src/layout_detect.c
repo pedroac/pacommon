@@ -2,6 +2,7 @@
 #include "layout_detect.h"
 #include <ctype.h>
 #include <dirent.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -104,15 +105,23 @@ bool layout_detect(const char *etc, const Layout *known, int known_count, Layout
     bool found = false;
 
     snprintf(path, sizeof(path), "%s/X11/xorg.conf.d", etc);
-    DIR *dir = opendir(path);
-    for (struct dirent *e; dir && !found && (e = readdir(dir));) {
-        size_t len = strlen(e->d_name);
-        if (len < 6 || strcmp(e->d_name + len - 5, ".conf") != 0) continue;
-        char file[800];
-        snprintf(file, sizeof(file), "%s/%s", path, e->d_name);
-        found = slurp(file, text, sizeof(text)) && layout_from_xorg(text, out);
+    /* Xorg reads the files in the order of their names, and a later one overrides: so the last that says a layout is the one. */
+    struct dirent **names = NULL;
+    int count = scandir(path, &names, NULL, alphasort);
+    for (int i = 0; i < count; i++) {
+        size_t len = strlen(names[i]->d_name);
+        if (len >= 6 && strcmp(names[i]->d_name + len - 5, ".conf") == 0) {
+            char file[800];
+            Layout one;
+            snprintf(file, sizeof(file), "%s/%s", path, names[i]->d_name);
+            if (slurp(file, text, sizeof(text)) && layout_from_xorg(text, &one)) {
+                *out = one;
+                found = true;
+            }
+        }
+        free(names[i]);
     }
-    if (dir) closedir(dir);
+    free(names);
 
     if (!found) {
         snprintf(path, sizeof(path), "%s/default/keyboard", etc);

@@ -4,23 +4,7 @@
 #include <strings.h>
 
 bool fileuri_encode(const char *path, char *out, size_t size) {
-    static const char hex[] = "0123456789ABCDEF";
-    if (path[0] != '/' || size < 9) return false;
-    memcpy(out, "file://", 7);
-    size_t n = 7;
-    for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
-        bool plain = isalnum(*p) || *p == '-' || *p == '.' || *p == '_' || *p == '~' || *p == '/';
-        if (n + (plain ? 1 : 3) >= size) return false;
-        if (plain) {
-            out[n++] = (char)*p;
-        } else {
-            out[n++] = '%';
-            out[n++] = hex[*p >> 4];
-            out[n++] = hex[*p & 15];
-        }
-    }
-    out[n] = '\0';
-    return true;
+    return fileuri_write(path, "-._~/", out, size);
 }
 
 static int hex_value(char c) {

@@ -203,7 +203,7 @@ make sense, and the notes marked **pacommon** say how.
 
 18. **Works out of the box.** Every setting has a default, and a configuration file is never
     required: a person who has never seen a `.conf` can start the tool and use it (principle 26).
-19. **One format, everywhere.** `<tool>.conf`: `key = value` lines, `#` starts a comment. Read from
+19. **One format, everywhere.** `<tool>.conf`: `key = value` lines, `#` starts a comment (at the start of a line or after a space; a value may begin with `#`, as a color does). Read from
     `/etc/pac/`, then `~/.config/pac/` (or `$XDG_CONFIG_HOME/pac/`), then the current folder, each
     overriding the earlier (`pacommon/config_file.h`). The settings that every tool shares
     (`contrast`, `text_scale`, `font`, ...) can be set once in `pac.conf`, in the same three places,

@@ -3,7 +3,19 @@
 
 #include "palette.h"
 #include <cairo/cairo.h>
+#include <math.h>
 #include <stdbool.h>
+
+/* The path of a rectangle with round corners of radius r. Here as static inline so that gui_kit.c (kit_round_rect) draws the same one without
+ * compiling or linking gui_icons.c. */
+static inline void icon_round_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
+    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
+    cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
+    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
+}
 
 /* The pictures of the windows of paconf: size is the width of the box, r half of it, around (cx, cy). */
 void icon_speaker(cairo_t *cr, double cx, double cy, double size, bool off, PacColor c);

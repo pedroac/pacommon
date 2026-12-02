@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "gui_kit.h"
+#include "gui_icons.h"
 #include "gui_img.h"
 #include "fontfind.h"
 #include "textdraw.h"
@@ -54,7 +55,11 @@ bool kit_init(Kit *k, const UiOptions *o) {
     } else {
         k->regular = pac_font_load(o->font, PAC_FONTS_REGULAR, 0);
         k->bold = pac_font_load(NULL, PAC_FONTS_BOLD, 0);
-        if (!k->regular) return false;
+        if (!k->regular) {
+            if (k->bold) cairo_font_face_destroy(k->bold);
+            k->bold = NULL;
+            return false;
+        }
         k->symbols = pac_font_load(NULL, symbol_fonts, 0);   /* optional */
         if (fonts_persist) {
             kept_regular = k->regular;
@@ -238,12 +243,7 @@ int kit_hit_at(const Kit *k, double x, double y) {
 void kit_color(cairo_t *cr, PacColor c, double alpha) { cairo_set_source_rgba(cr, c.r, c.g, c.b, alpha); }
 
 void kit_round_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
-    cairo_new_sub_path(cr);
-    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-    cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-    cairo_close_path(cr);
+    icon_round_rect(cr, x, y, w, h, r);
 }
 
 void kit_set_font(Kit *k, cairo_t *cr, bool bold, double px) {
@@ -649,10 +649,13 @@ double kit_text(Kit *k, cairo_t *cr, double x, double cy, double max_w, const ch
     return w;
 }
 
+/* X11 keysyms, as numbers (as textedit.c does: no xkbcommon here). Shift_L to Hyper_R are the modifiers. */
+enum { KS_Insert = 0xff63, KS_Shift_L = 0xffe1, KS_Hyper_R = 0xffee };
+
 bool kit_text_key(Kit *k, uint32_t keysym, unsigned held) {
     if (!sel_any(k)) return false;
     bool ctrl = held & FIELD_CTRL;
-    if (ctrl && (keysym == 'c' || keysym == 'C' || keysym == 0xff63)) {   /* 0xff63: Insert */
+    if (ctrl && (keysym == 'c' || keysym == 'C' || keysym == KS_Insert)) {
         for (int i = 0; i < KIT_SELS; i++) {
             if (!textedit_has_selection(&k->sel[i].e)) continue;
             char buf[TEXTEDIT_MAX];
@@ -661,7 +664,7 @@ bool kit_text_key(Kit *k, uint32_t keysym, unsigned held) {
             return true;
         }
     }
-    if (keysym >= 0xffe1 && keysym <= 0xffee) return false;   /* a modifier on its own: Ctrl is pressed before C */
+    if (keysym >= KS_Shift_L && keysym <= KS_Hyper_R) return false;   /* a modifier on its own: Ctrl is pressed before C */
     sel_forget(k, -1);
     k->dirty = true;
     return false;
@@ -681,22 +684,6 @@ bool kit_text_pointer(Kit *k, double x, double y, int button) {
     }
     if (button == 1 && sel_any(k)) { sel_forget(k, -1); k->dirty = true; }
     return false;
-}
-
-/* Where each character begins is where a caret can go: the nearest of them to a pixel is where a click lands. */
-static size_t edit_index_at(cairo_t *cr, const TextEdit *e, double rel) {
-    size_t best = 0, at = 0;
-    double best_d = 1e30;
-    for (;;) {
-        int dir;
-        double d = pac_font_caret(cr, e->text, at, &dir) - rel;
-        if (d < 0) d = -d;
-        if (d < best_d) { best_d = d; best = at; }
-        if (at >= e->len) break;
-        at++;
-        while (at < e->len && ((unsigned char)e->text[at] & 0xC0) == 0x80) at++;
-    }
-    return best;
 }
 
 void kit_edit_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double w, double px, PacColor color, bool caret) {
@@ -746,7 +733,7 @@ bool kit_edit_pointer(Kit *k, TextEdit *e, double x, double w, double px, double
     cairo_surface_t *probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);   /* only to measure with: the pointer has no drawing of its own */
     cairo_t *cr = cairo_create(probe);
     kit_set_font(k, cr, false, px);
-    size_t at = edit_index_at(cr, e, pointer_x - (x - e->scroll));
+    size_t at = pac_font_nearest(cr, e->text, pointer_x - (x - e->scroll));   /* where a click lands */
     cairo_destroy(cr);
     cairo_surface_destroy(probe);
     if (button == 1) {

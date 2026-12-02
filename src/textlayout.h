@@ -77,6 +77,10 @@ bool pac_text_layout(const PacTextOptions *o, const char *utf8, PacTextLine *out
  * runs meet, the one of the character before. */
 int pac_text_caret(const PacTextOptions *o, const char *utf8, size_t at, double *x_em);
 
+/* The byte offset (a boundary between characters) whose caret, as pac_text_caret puts it, is nearest to x_em: where a click lands. The first of
+ * those that are as near. 0 if the text is empty or could not be laid out. The text is laid out once, however many characters it has. */
+size_t pac_text_nearest(const PacTextOptions *o, const char *utf8, double x_em);
+
 /* How many bytes of utf8 (one paragraph) fit in max_em: the longest start of it that does, cut where
  * the script allows a line to end (after a space or a hyphen, between ideographs), else after the last
  * letter that fits; at least one letter, even if it is wider. What is left starts after any spaces:

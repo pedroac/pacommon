@@ -30,7 +30,7 @@ bool utf8_plain(const char *s, size_t n) {
         copy[take] = '\0';
         uint32_t cp;
         int c = utf8_decode(copy, &cp);
-        if (c <= 0 || (size_t)c > take || cp < 0x20 || cp == 0x7f) return false;
+        if (c <= 0 || (size_t)c > take || cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) return false;   /* C0 and C1 controls */
         i += (size_t)c;
     }
     return true;
