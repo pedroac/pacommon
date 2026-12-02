@@ -589,6 +589,100 @@ TextEditKey kit_edit_key(Kit *k, TextEdit *e, uint32_t keysym, const char *text,
     }
 }
 
+/* ---- text to select and copy ---- */
+
+void kit_select_set(TextEdit *e, const char *utf8) {
+    textedit_set_label(e, utf8);
+}
+
+TextEditKey kit_select_key(Kit *k, TextEdit *e, uint32_t keysym, unsigned held) {
+    unsigned mods = held | (win_held(k->win) & FIELD_SHIFT);
+    TextEditKey r = textedit_key_readonly(e, keysym, mods);
+    if (r != TE_COPY) return r;
+    if (!textedit_has_selection(e)) return TE_MOVED;
+    char buf[TEXTEDIT_MAX];
+    textedit_selected(e, buf, WIN_COPY_MAX < sizeof(buf) ? WIN_COPY_MAX : sizeof(buf));
+    win_copy(k->win, buf);
+    return TE_MOVED;
+}
+
+void kit_select_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double w, double px, PacColor color) {
+    kit_edit_draw(k, cr, e, x, cy, w, px, color, false);
+}
+
+bool kit_select_pointer(Kit *k, TextEdit *e, double x, double w, double px, double pointer_x, int button) {
+    return kit_edit_pointer(k, e, x, w, px, pointer_x, button);
+}
+
+void kit_begin(Kit *k) {
+    k->nhits = 0;
+    k->nsel = 0;
+}
+
+static bool sel_any(const Kit *k) {
+    for (int i = 0; i < KIT_SELS; i++)
+        if (textedit_has_selection(&k->sel[i].e)) return true;
+    return false;
+}
+
+static void sel_forget(Kit *k, int except) {
+    for (int i = 0; i < KIT_SELS; i++)
+        if (i != except) k->sel[i].e.anchor = k->sel[i].e.cursor = 0;
+}
+
+double kit_text(Kit *k, cairo_t *cr, double x, double cy, double max_w, const char *s, double px, PacColor c) {
+    if (k->nsel >= KIT_SELS) return kit_label(k, cr, x, cy, max_w, s, false, px, c);
+    KitSel *t = &k->sel[k->nsel++];
+    textedit_set_label(&t->e, s);
+    double h = px * k->ts * 1.45, w;
+    if (textedit_has_selection(&t->e) || t->e.dragging) {
+        kit_select_draw(k, cr, &t->e, x, cy, max_w, px, c);
+        w = kit_label_width(k, cr, t->e.text, false, px);
+    } else {
+        w = kit_label(k, cr, x, cy, max_w, s, false, px, c);
+    }
+    t->x = x;
+    t->y = cy - h / 2;
+    t->w = w < max_w ? w : max_w;
+    t->h = h;
+    t->px = px;
+    return w;
+}
+
+bool kit_text_key(Kit *k, uint32_t keysym, unsigned held) {
+    if (!sel_any(k)) return false;
+    bool ctrl = held & FIELD_CTRL;
+    if (ctrl && (keysym == 'c' || keysym == 'C' || keysym == 0xff63)) {   /* 0xff63: Insert */
+        for (int i = 0; i < KIT_SELS; i++) {
+            if (!textedit_has_selection(&k->sel[i].e)) continue;
+            char buf[TEXTEDIT_MAX];
+            textedit_selected(&k->sel[i].e, buf, WIN_COPY_MAX < sizeof(buf) ? WIN_COPY_MAX : sizeof(buf));
+            win_copy(k->win, buf);
+            return true;
+        }
+    }
+    if (keysym >= 0xffe1 && keysym <= 0xffee) return false;   /* a modifier on its own: Ctrl is pressed before C */
+    sel_forget(k, -1);
+    k->dirty = true;
+    return false;
+}
+
+bool kit_text_pointer(Kit *k, double x, double y, int button) {
+    for (int i = 0; i < k->nsel; i++) {
+        KitSel *t = &k->sel[i];
+        bool inside = x >= t->x && x <= t->x + t->w && y >= t->y && y <= t->y + t->h;
+        if (button == 0 && inside && !t->e.dragging) win_set_cursor(k->win, WIN_CURSOR_TEXT);
+        if (button == 1 && !inside) continue;
+        if (button == 1) sel_forget(k, i);
+        if (kit_select_pointer(k, &t->e, t->x, t->w < 1 ? 1 : t->w, t->px, x, button)) {
+            k->dirty = true;
+            return true;
+        }
+    }
+    if (button == 1 && sel_any(k)) { sel_forget(k, -1); k->dirty = true; }
+    return false;
+}
+
 /* Where each character begins is where a caret can go: the nearest of them to a pixel is where a click lands. */
 static size_t edit_index_at(cairo_t *cr, const TextEdit *e, double rel) {
     size_t best = 0, at = 0;

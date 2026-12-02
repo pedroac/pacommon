@@ -4,11 +4,14 @@
 #include "length.h"
 #include "palette.h"
 #include "speech.h"
+#include "field.h"
 #include "textedit.h"
 #include "tunables.h"
 #include "gui_win.h"
 #include <cairo/cairo.h>
 #include <stdbool.h>
+#include <string.h>
+#include <xkbcommon/xkbcommon.h>
 
 /* What the windows of paconf have in common: the colors, the text, the buttons, the places that can be
  * clicked or reached with the keyboard, and speech. A window keeps its own state and its own meaning for the
@@ -37,6 +40,13 @@ typedef struct {
 
 #define MAX_HITS 96
 
+/* A text that can be selected and copied (kit_text): the text, where it was drawn, and what is selected. */
+#define KIT_SELS 32
+typedef struct {
+    TextEdit e;
+    double x, y, w, h, px;
+} KitSel;
+
 /* A view that scrolls: how far, how tall it is and how tall what it shows is, and its scroll bar (where it was drawn, and if it is being dragged).
  * The kit has one for the window; a window with a part that scrolls by itself has another, and uses the kit_scroll_ functions on it. */
 typedef struct {
@@ -63,6 +73,8 @@ typedef struct {
     KitScroll sc;           /* the window's */
     Hit hits[MAX_HITS];
     int nhits;
+    KitSel sel[KIT_SELS];   /* the texts drawn by kit_text this frame (nsel of them), and what is selected in them */
+    int nsel;
     bool dirty;
     char *msg;              /* the message the window shows, and its level (0 is none): a good one goes after a few seconds */
     int *msg_level;
@@ -181,5 +193,57 @@ void kit_edit_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double
  * word, three all), 0 (moved) with the button held selects, 3 (released) ends it. The caller sends the press only for a place inside the box; moves and
  * the release always. True if it was for the text. */
 bool kit_edit_pointer(Kit *k, TextEdit *e, double x, double w, double px, double pointer_x, int button);
+
+/* Ctrl+V (or Shift+Insert) for a `Field` (a line edited at its end: a password, a search): true if `sym` with `held` is that key. */
+static inline bool kit_is_paste_key(uint32_t sym, unsigned held) {
+    return ((held & FIELD_CTRL) && (sym == XKB_KEY_v || sym == XKB_KEY_V)) || ((held & FIELD_SHIFT) && sym == XKB_KEY_Insert);
+}
+typedef enum { KIT_PASTE_OK, KIT_PASTE_NONE /* nothing to paste: not text */, KIT_PASTE_TOO_LONG /* the field is as it was (replace: empty) */ } KitPaste;
+/* Pastes the clipboard's text into the field, replacing what is there (`replace`) or after it, at most `max_chars` characters (0: what the field holds).
+ * Wipes its copy of the text: a field may be a password. */
+static inline KitPaste kit_paste_field(Kit *k, Field *f, size_t max_chars, bool replace) {
+    char pasted[FIELD_MAX];
+    KitPaste r = KIT_PASTE_NONE;
+    if (win_paste(k->win, pasted, sizeof(pasted))) {
+        Field keep = *f;
+        if (replace) field_clear(f);
+        if (field_append(f, pasted) && (!max_chars || field_chars(f) <= max_chars)) {
+            r = KIT_PASTE_OK;
+        } else {
+            r = KIT_PASTE_TOO_LONG;
+            field_clear(f);
+            if (!replace) *f = keep;
+        }
+        explicit_bzero(&keep, sizeof(keep));
+    }
+    explicit_bzero(pasted, sizeof(pasted));
+    return r;
+}
+
+/* ---- text for the person to copy: a message, a detail, a value (not a button, which is for pressing) ---- */
+
+/* Starts a frame: forgets the hits and the texts of the last one. A window calls it where it used to set nhits to 0. */
+void kit_begin(Kit *k);
+/* kit_label that the person can select with the pointer and copy (the selection is kept while the text is the same; a long text is cut with "…" until
+ * it is selected). Returns the width of the text drawn. At most KIT_SELS of them are selectable in a frame. */
+double kit_text(Kit *k, cairo_t *cr, double x, double cy, double max_w, const char *s, double px, PacColor c);
+/* A key press, first: Ctrl+C or Ctrl+Insert copies what is selected (true: it was for that). Any other key forgets the selection and is not taken. */
+bool kit_text_key(Kit *k, uint32_t keysym, unsigned held);
+/* A pointer event (button as the window's pointer handler has it), first: a press on a text starts a selection (a drag grows it, two clicks select a
+ * word, three all), a press anywhere else forgets it. True if it was for a text, so that the window does nothing else with it. */
+bool kit_text_pointer(Kit *k, double x, double y, int button);
+
+/* ---- text to select and copy, not to edit (a value, a path, an error): a TextEdit that is only read ---- */
+
+/* Sets the text of the label (see textedit_set_label): call it as often as the label is drawn; the selection stays while the text is the same. */
+void kit_select_set(TextEdit *e, const char *utf8);
+/* A key for the label that has the focus: the cursor keys, Ctrl+A (select all) and Ctrl+C or Ctrl+Insert (copy, to the clipboard). TE_IGNORED for any
+ * other key. */
+TextEditKey kit_select_key(Kit *k, TextEdit *e, uint32_t keysym, unsigned held);
+/* Draws the label at x (its middle at cy, w wide, at the text size px) with the selection behind it, and no caret. */
+void kit_select_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double w, double px, PacColor color);
+/* The pointer, as kit_edit_pointer's, for the label drawn at x, w and px: a press selects from the pointer, a drag grows it, two clicks select a
+ * word, three all. The caller sends the press only for a place inside the label. */
+bool kit_select_pointer(Kit *k, TextEdit *e, double x, double w, double px, double pointer_x, int button);
 
 #endif

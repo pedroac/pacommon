@@ -197,3 +197,27 @@ TextEditKey textedit_key(TextEdit *e, uint32_t sym, const char *text, unsigned m
     if (ctrl || alt || logo || !text || !text[0] || (unsigned char)text[0] < 0x20 || text[0] == 0x7f) return TE_IGNORED;
     return textedit_insert(e, text) ? TE_EDITED : TE_FULL;
 }
+
+bool textedit_set_label(TextEdit *e, const char *utf8) {
+    char buf[TEXTEDIT_MAX];
+    size_t n = strlen(utf8);
+    if (n >= sizeof(buf)) n = utf8_boundary(utf8, sizeof(buf) - 1);
+    for (size_t i = 0; i < n; i++) buf[i] = (unsigned char)utf8[i] < 0x20 || utf8[i] == 0x7f ? ' ' : utf8[i];
+    buf[n] = '\0';
+    if (!utf8_plain(buf, n)) buf[n = 0] = '\0';
+    if (n == e->len && !memcmp(buf, e->text, n)) return false;
+    textedit_set(e, buf, false);
+    e->cursor = e->anchor = 0;
+    return true;
+}
+
+TextEditKey textedit_key_readonly(TextEdit *e, uint32_t sym, unsigned mods) {
+    bool ctrl = mods & FIELD_CTRL, alt = mods & FIELD_ALT, logo = mods & FIELD_LOGO;
+    switch (sym) {
+    case KS_Left: case KS_KP_Left: case KS_Right: case KS_KP_Right: case KS_Home: case KS_KP_Home: case KS_End: case KS_KP_End: break;
+    case KS_Insert: if (!ctrl) return TE_IGNORED; break;
+    default:
+        if (!ctrl || alt || logo || (lower(sym) != 'a' && lower(sym) != 'c')) return TE_IGNORED;
+    }
+    return textedit_key(e, sym, NULL, mods);
+}

@@ -70,4 +70,12 @@ void textedit_click(TextEdit *e, size_t at, double x, long long now_ms, bool ext
 /* One key press: `keysym` (X11's), `text` what it types (UTF-8, may be NULL), and `mods` the FIELD_CTRL, FIELD_ALT, FIELD_LOGO and FIELD_SHIFT held. */
 TextEditKey textedit_key(TextEdit *e, uint32_t keysym, const char *text, unsigned mods);
 
+/* Text that is shown to be selected and copied, not edited (a label: kit_select_*). Sets it to utf8 with control characters made spaces and the
+ * end cut at a character, nothing selected and the start in view. Returns whether the text changed: when it did not, the selection stays (so a label
+ * that is drawn again with the same text keeps what the person selected). */
+bool textedit_set_label(TextEdit *e, const char *utf8);
+/* textedit_key for it: only what does not change the text (the cursor keys, Home and End, Ctrl+A to select all, Ctrl+C and Ctrl+Insert, which
+ * answer TE_COPY); every other key is TE_IGNORED. */
+TextEditKey textedit_key_readonly(TextEdit *e, uint32_t keysym, unsigned mods);
+
 #endif

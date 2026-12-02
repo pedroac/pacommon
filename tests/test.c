@@ -1881,6 +1881,37 @@ static void test_thumbnail(void) {
     unsetenv("XDG_CACHE_HOME");
 }
 
+static void test_textedit_label(void) {
+    TextEdit e;
+    char out[64];
+    enum { LEFT = 0xff51, BS = 0xff08, DEL = 0xffff, INS = 0xff63 };
+    textedit_clear(&e);
+    CHECK(textedit_set_label(&e, "line one\ntwo"));
+    CHECK_STR(e.text, "line one two");   /* a line break is a space */
+    CHECK(e.cursor == 0 && !textedit_has_selection(&e));
+    CHECK(!textedit_set_label(&e, "line one\ntwo"));   /* the same text: nothing changes */
+    CHECK(textedit_key_readonly(&e, 'a', FIELD_CTRL) == TE_MOVED && textedit_has_selection(&e));
+    CHECK(!textedit_set_label(&e, "line one\ntwo") && textedit_has_selection(&e));   /* and the selection stays */
+    CHECK(textedit_selected(&e, out, sizeof(out)) == 12);
+    CHECK(textedit_key_readonly(&e, 'c', FIELD_CTRL) == TE_COPY);
+    CHECK(textedit_key_readonly(&e, INS, FIELD_CTRL) == TE_COPY);
+    /* Nothing that edits does anything. */
+    CHECK(textedit_key_readonly(&e, 'x', FIELD_CTRL) == TE_IGNORED);
+    CHECK(textedit_key_readonly(&e, 'v', FIELD_CTRL) == TE_IGNORED);
+    CHECK(textedit_key_readonly(&e, BS, 0) == TE_IGNORED);
+    CHECK(textedit_key_readonly(&e, DEL, FIELD_SHIFT) == TE_IGNORED);
+    CHECK(textedit_key_readonly(&e, INS, FIELD_SHIFT) == TE_IGNORED);
+    CHECK(textedit_key_readonly(&e, 'u', FIELD_CTRL) == TE_IGNORED);
+    CHECK_STR(e.text, "line one two");
+    CHECK(textedit_key_readonly(&e, LEFT, 0) == TE_MOVED && !textedit_has_selection(&e));
+    CHECK(textedit_set_label(&e, "other") && e.cursor == 0 && e.len == 5);
+    CHECK(textedit_set_label(&e, "\xff\xfe") && e.len == 0);   /* not UTF-8: nothing to show */
+    char big[TEXTEDIT_MAX + 50];
+    memset(big, 'a', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    CHECK(textedit_set_label(&e, big) && e.len == TEXTEDIT_MAX - 1);
+}
+
 static void test_textedit(void) {
     TextEdit e;
     char out[64];
@@ -2091,6 +2122,7 @@ int main(void) {
 
     test_fileuri();
     test_textedit();
+    test_textedit_label();
     test_thumbnail();
     test_config_file();
     test_config_path();

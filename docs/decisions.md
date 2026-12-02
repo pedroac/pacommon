@@ -670,7 +670,6 @@ Open, found against the new principles and not changed:
 - **Not tried:** no window was opened after the move (the build and the display-free tests only).
 - **When:** 2026-11-23
 
-<<<<<<< HEAD
 ## 2026-11-30: a surface over the whole screen, a click-through one, and `cmdjob` stops passing blocked signals on
 
 - **Done (for pacrec, a screen recorder):** `gui_win` has `win_create_overlay` (a layer surface in the OVERLAY layer, on a screen chosen by name, filling it with an exclusive zone of -1, or placed by anchor and margin like `win_create`'s; with or without the keyboard), `win_set_input(w, false)` (an empty input region: the pointer goes through it) and `WIN_CURSOR_CROSSHAIR`. `win_create` is the same as before (`create` with no overlay).
@@ -681,7 +680,6 @@ Open, found against the new principles and not changed:
 - **Not tried:** more than one overlay in a compositor other than pacland; a screen that is scaled or rotated.
 - **When:** 2026-11-30
 
-=======
 ## gui_win and gui_icons: what a video player needed (pacvideo)
 
 - **Done (the assistant):** `gui_win` has `win_pointer_in` (the pointer is over the window now: a controls bar that shows on hover has to know when the pointer left, and `WinHandlers.pointer` has no event for that, so a new button code would have changed what every tool receives), `win_fullscreen` (what the compositor's last configure said) and `win_set_fullscreen` (a normal window only). `gui_icons` has `icon_volume`, the speaker with its waves by level 0 to 3, so that a volume reads as it does in pacbar and pacreact. Untested by pacommon's own tests, which need no display: they are exercised by pacvideo on a Wayland session.
@@ -693,7 +691,6 @@ Open, found against the new principles and not changed:
 - **Cost:** two new dependencies for a tool that uses it (libjxl, libavif). `gui_img` is not changed: its EXIF walk is repeated in `pacimage.c` (about 35 lines) rather than made to depend on both. Merging them (`gui_img` on top of `pacimage`) is left for when a tool needs both.
 - **Not done:** color profiles (sRGB assumed, so HDR or wide-gamut files look flat), animation, the AVIF `clap` crop, decoding smaller than the picture (`gui_img`'s `want`).
 - **When:** 2026-11-28
->>>>>>> 9a7aa03aeb12f436e0a148c7bb7a2065563ada18
 
 ## 2026-12-02: one set of UTF-8 helpers instead of a copy in each tool
 
