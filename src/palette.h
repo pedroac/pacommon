@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* A color, 0..1 per channel, sRGB. */
 typedef struct { double r, g, b; } PacColor;
@@ -15,6 +16,11 @@ typedef struct {
 
 extern const PacPalette PAC_PALETTE_NORMAL;
 extern const PacPalette PAC_PALETTE_HIGH;
+
+/* Reads a color written in hex: "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa", the "#" being optional, either case. Gives rgba[0..3] as 0..255 (alpha 255
+ * when there is none) and, if has_alpha is not NULL, whether the text had one. False, with nothing written, for anything else (NULL, a wrong length,
+ * a character that is not a hex digit). A tool that takes fewer forms checks has_alpha or the "#" itself. */
+bool pac_hex_color(const char *text, uint8_t rgba[4], bool *has_alpha);
 
 /* WCAG 2 contrast ratio, 1 to 21. */
 double pac_contrast(PacColor a, PacColor b);

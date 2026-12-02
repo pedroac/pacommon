@@ -18,6 +18,7 @@
 #include "thumbnail.h"
 #include "textinput.h"
 #include "speech.h"
+#include "paths.h"
 #include "utf8.h"
 #include <math.h>
 #include <stdarg.h>
@@ -1192,6 +1193,65 @@ static void test_layout_detect(void) {
 
 /* ---- utf8, language, atomic_file ---- */
 
+static void test_paths_homes(void) {
+    char out[64];
+    setenv("HOME", "/home/u", 1);
+    unsetenv("XDG_STATE_HOME"); unsetenv("XDG_DATA_HOME"); unsetenv("XDG_CACHE_HOME");
+    CHECK(paths_state(out, sizeof out) && strcmp(out, "/home/u/.local/state") == 0);
+    CHECK(paths_data_home(out, sizeof out) && strcmp(out, "/home/u/.local/share") == 0);
+    CHECK(paths_cache(out, sizeof out) && strcmp(out, "/home/u/.cache") == 0);
+    setenv("XDG_STATE_HOME", "/s", 1); setenv("XDG_DATA_HOME", "/d", 1); setenv("XDG_CACHE_HOME", "/c", 1);
+    CHECK(paths_state(out, sizeof out) && strcmp(out, "/s") == 0);
+    CHECK(paths_data_home(out, sizeof out) && strcmp(out, "/d") == 0);
+    CHECK(paths_cache(out, sizeof out) && strcmp(out, "/c") == 0);
+    setenv("XDG_CACHE_HOME", "relative", 1);                       /* a relative one is ignored */
+    CHECK(paths_cache(out, sizeof out) && strcmp(out, "/home/u/.cache") == 0);
+    CHECK(!paths_cache(out, 8));                                   /* does not fit */
+    unsetenv("XDG_CACHE_HOME"); unsetenv("XDG_DATA_HOME"); unsetenv("HOME");
+    CHECK(!paths_cache(out, sizeof out) && !paths_data_home(out, sizeof out));
+    unsetenv("XDG_STATE_HOME"); unsetenv("XDG_DATA_HOME");
+}
+
+static void test_hex_color(void) {
+    uint8_t c[4];
+    bool alpha;
+    CHECK(pac_hex_color("#3b82f6", c, &alpha) && c[0] == 0x3b && c[1] == 0x82 && c[2] == 0xf6 && c[3] == 255 && !alpha);
+    CHECK(pac_hex_color("3B82F6", c, &alpha) && c[0] == 0x3b && !alpha);                      /* no #, either case */
+    CHECK(pac_hex_color("#f80", c, NULL) && c[0] == 0xff && c[1] == 0x88 && c[2] == 0 && c[3] == 255);
+    CHECK(pac_hex_color("#f808", c, &alpha) && c[3] == 0x88 && alpha);
+    CHECK(pac_hex_color("#11223344", c, &alpha) && c[0] == 0x11 && c[3] == 0x44 && alpha);
+    c[0] = 7;
+    CHECK(!pac_hex_color(NULL, c, NULL) && !pac_hex_color("", c, NULL) && !pac_hex_color("#", c, NULL));
+    CHECK(!pac_hex_color("#12", c, NULL) && !pac_hex_color("#12345", c, NULL) && !pac_hex_color("#1234567", c, NULL));
+    CHECK(!pac_hex_color("#12345g", c, NULL) && !pac_hex_color("##123", c, NULL) && !pac_hex_color("#12 456", c, NULL));
+    CHECK(c[0] == 7);                                                                          /* nothing written on failure */
+}
+
+static void test_utf8_helpers(void) {
+    char b[4];
+    CHECK(utf8_encode('a', b) == 1 && b[0] == 'a');
+    CHECK(utf8_encode(0xE9, b) == 2 && memcmp(b, "\xC3\xA9", 2) == 0);
+    CHECK(utf8_encode(0x20AC, b) == 3 && memcmp(b, "\xE2\x82\xAC", 3) == 0);
+    CHECK(utf8_encode(0x1F600, b) == 4 && memcmp(b, "\xF0\x9F\x98\x80", 4) == 0);
+    CHECK(utf8_encode(0xD800, b) == 0 && utf8_encode(0x110000, b) == 0);
+    for (uint32_t cp = 0; cp < 0x110000; cp += 0x111) {   /* what it writes, utf8_decode reads back */
+        uint32_t back;
+        int n = utf8_encode(cp, b);
+        char z[5] = { 0 };
+        memcpy(z, b, (size_t)n);
+        CHECK(n == 0 ? (cp >= 0xD800 && cp <= 0xDFFF) : (utf8_decode(z, &back) == n && back == cp));
+    }
+    const char *s = "a\xC3\xA9\xE2\x82\xAC";   /* a, e acute, euro */
+    CHECK(utf8_boundary(s, 0) == 0 && utf8_boundary(s, 1) == 1 && utf8_boundary(s, 2) == 1 && utf8_boundary(s, 3) == 3);
+    CHECK(utf8_boundary(s, 4) == 3 && utf8_boundary(s, 5) == 3 && utf8_boundary(s, 6) == 6);
+    char bad[] = "a\xFF" "b\xC3" "c\xED\xA0\x80" "d\xC3\xA9";
+    utf8_scrub(bad);
+    CHECK(strcmp(bad, "a?b?c???d\xC3\xA9") == 0);
+    char ok[] = "plain \xE2\x82\xAC";
+    utf8_scrub(ok);
+    CHECK(strcmp(ok, "plain \xE2\x82\xAC") == 0);
+}
+
 static void test_utf8_plain(void) {
     CHECK(utf8_plain("", 0) && utf8_plain("abc", 3) && utf8_plain("\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80", 9));
     CHECK(!utf8_plain("a\nb", 3) && !utf8_plain("\t", 1) && !utf8_plain("\x1b", 1) && !utf8_plain("a\x7f", 2));   /* controls */
@@ -2063,6 +2123,9 @@ int main(void) {
     test_layout_detect();
     test_utf8();
     test_utf8_plain();
+    test_utf8_helpers();
+    test_hex_color();
+    test_paths_homes();
     test_language();
     test_atomic_write();
     test_random_input();

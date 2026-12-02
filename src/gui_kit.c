@@ -19,6 +19,25 @@ static PacColor mix(PacColor a, PacColor b, double t) {
     return (PacColor){ a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t };
 }
 
+/* A tool that makes a Kit more than once (a dialog that comes and goes) keeps the fonts for as long as the process (kit_fonts_persist): Cairo keeps its own
+ * caches of the faces (keyed by the FT_Face pointer) past the window, and freeing FreeType between dialogs left them pointing at freed faces, so that the next
+ * dialog crashed in FT_Get_Char_Index. kit_shutdown ends them, once, at exit. */
+static bool fonts_persist, fonts_kept;
+static cairo_font_face_t *kept_regular, *kept_bold, *kept_symbols;
+
+void kit_fonts_persist(void) { fonts_persist = true; }
+
+void kit_shutdown(void) {
+    if (!fonts_kept) return;
+    cairo_font_face_t *faces[3] = { kept_regular, kept_bold, kept_symbols };
+    pac_font_finish(faces, 3);
+    kept_regular = kept_bold = kept_symbols = NULL;
+    fonts_kept = false;
+}
+
+static double kit_panel_w(const Kit *k) { return k->panel_w > 0 ? k->panel_w : win_width(k->win); }
+static double kit_panel_h(const Kit *k) { return k->panel_h > 0 ? k->panel_h : win_height(k->win); }
+
 bool kit_init(Kit *k, const UiOptions *o) {
     if (!pac_font_init()) return false;
     k->opt = *o;
@@ -27,11 +46,23 @@ bool kit_init(Kit *k, const UiOptions *o) {
     k->high = o->high_contrast;
     k->dirty = true;
     pac_font_set_language(o->language ? o->language : "");
-    k->regular = pac_font_load(o->font, PAC_FONTS_REGULAR, 0);
-    k->bold = pac_font_load(NULL, PAC_FONTS_BOLD, 0);
-    if (!k->regular) return false;
     static const char *const symbol_fonts[] = { "SymbolsNerdFont-Regular.ttf", "SymbolsNerdFontMono-Regular.ttf", NULL };
-    k->symbols = pac_font_load(NULL, symbol_fonts, 0);   /* optional */
+    if (fonts_kept) {
+        k->regular = kept_regular;
+        k->bold = kept_bold;
+        k->symbols = kept_symbols;
+    } else {
+        k->regular = pac_font_load(o->font, PAC_FONTS_REGULAR, 0);
+        k->bold = pac_font_load(NULL, PAC_FONTS_BOLD, 0);
+        if (!k->regular) return false;
+        k->symbols = pac_font_load(NULL, symbol_fonts, 0);   /* optional */
+        if (fonts_persist) {
+            kept_regular = k->regular;
+            kept_bold = k->bold;
+            kept_symbols = k->symbols;
+            fonts_kept = true;
+        }
+    }
     if (o->speech) k->speaking = speech_open(app_name, o->language);
     const PacPalette *p = k->high ? &PAC_PALETTE_HIGH : &PAC_PALETTE_NORMAL;
     k->c.text = k->high ? p->text : (PacColor){ 1, 1, 1 };
@@ -49,8 +80,9 @@ bool kit_init(Kit *k, const UiOptions *o) {
 }
 
 void kit_destroy(Kit *k) {
-    cairo_font_face_t *faces[3] = { k->regular, k->bold, k->symbols };
     speech_close();
+    if (fonts_kept) return;   /* they go with kit_shutdown */
+    cairo_font_face_t *faces[3] = { k->regular, k->bold, k->symbols };
     pac_font_finish(faces, 3);
 }
 
@@ -370,7 +402,7 @@ void kit_toggle_switch(Kit *k, cairo_t *cr, double x, double cy, bool on) {
 
 
 double kit_pad_for(const Kit *k) {
-    double s = k->ts, W = win_width(k->win), pad = 20 * s;
+    double s = k->ts, W = kit_panel_w(k), pad = 20 * s;
     if (W - 2 * pad > UI_MAX_W * s) pad = (W - UI_MAX_W * s) / 2;
     return pad;
 }
@@ -381,7 +413,7 @@ double kit_pad(Kit *k) {
 }
 
 double kit_pad_wide(Kit *k, int *columns) {
-    double s = k->ts, W = win_width(k->win), pad = 20 * s, cap = UI_MAX_W * s;
+    double s = k->ts, W = kit_panel_w(k), pad = 20 * s, cap = UI_MAX_W * s;
     *columns = 1;
     if (W >= UI_TWO_COLUMNS_MIN * s) {
         *columns = 2;
@@ -400,12 +432,14 @@ void kit_rule(Kit *k, cairo_t *cr, double x, double y, double w) {
 
 /* The window's body and border, its title and the button that closes it. Returns where the content starts. */
 double kit_frame(Kit *k, cairo_t *cr, const char *title, int close_kind) {
-    double s = k->ts, W = win_width(k->win), H = win_height(k->win), pad = k->content_pad > 0 ? k->content_pad : 20 * s;
+    double s = k->ts, W = kit_panel_w(k), H = kit_panel_h(k), pad = k->content_pad > 0 ? k->content_pad : 20 * s;
     bool normal = win_toplevel(k->win);   /* a normal window: square, opaque, and closed by the compositor's own means */
-    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-    cairo_set_source_rgba(cr, 0, 0, 0, 0);
-    cairo_paint(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    if (k->panel_w == 0) {   /* a panel in a window of its own: what is around it is the caller's */
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    }
     if (normal) {
         kit_color(cr, k->c.bg, 1);
         cairo_rectangle(cr, 0, 0, W, H);

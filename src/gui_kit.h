@@ -74,6 +74,7 @@ typedef struct {
     long long tip_due;
     bool tip_shown;
     double tip_x, tip_y;
+    int panel_w, panel_h;   /* a panel in the middle of a window that is more than it (an overlay over the screen): its size, in logical pixels, with the origin moved to its corner by the caller; 0: the frame is the whole window */
     double content_pad;     /* where the content of the window starts at the left, as kit_pad last said (the frame's title lines up with it) */
 } Kit;
 
@@ -87,6 +88,10 @@ double kit_pad_for(const Kit *k);
  * to UI_MAX_W_WIDE wide. */
 double kit_pad_wide(Kit *k, int *columns);
 void kit_destroy(Kit *k);
+/* For a tool that makes a Kit more than once in a run: call kit_fonts_persist before the first kit_init, and the fonts are kept between kits and freed by
+ * kit_shutdown, once, at exit. (Cairo's caches of a face outlive the window: freeing it between dialogs crashes the next one.) */
+void kit_fonts_persist(void);
+void kit_shutdown(void);
 
 /* The smallest text is UI_TEXT_MM millimetres (times text_scale) where the screen says how large it is, held
  * between text_size_min and text_size_max; everything else follows in proportion. The window, design_h tall,

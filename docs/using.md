@@ -131,6 +131,12 @@ point, or 0 if it is not valid: a stray continuation byte, an overlong form, a s
 above U+10FFFF, or a sequence cut short by the end of the string. `s` must end with a NUL; nothing
 is read past it. The caller decides what to do with a 0 (skip one byte, stop, replace it).
 
+Three more, for what the tools did by hand with `& 0xC0 == 0x80`: `utf8_boundary(s, n)` moves a cut
+at byte `n` back to the start of the character it is in (`s[n]` must be readable), so that copying
+or truncating never leaves half of one; `utf8_encode(cp, out)` writes a code point (up to 4 bytes,
+no NUL; 0 for a surrogate or a value above U+10FFFF); `utf8_scrub(s)` replaces each byte that is
+not part of a valid sequence with `?`, in place, for text from outside that is to be drawn.
+
 ## language: choosing the language of the texts
 
 `pac_set_language("pt_BR:pt")` sets `LANGUAGE` and the message locale so that gettext uses that

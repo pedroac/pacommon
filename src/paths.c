@@ -47,12 +47,17 @@ bool paths_config(char *out, size_t size) {
     return paths_home(home, sizeof home) && snprintf(out, size, "%s/.config", home) < (int)size;
 }
 
-bool paths_state(char *out, size_t size) {
-    const char *state = absolute_env("XDG_STATE_HOME");
-    if (state) return snprintf(out, size, "%s", state) < (int)size;
+/* $env if it is an absolute path, else $HOME/fallback. */
+static bool xdg_home(const char *env, const char *fallback, char *out, size_t size) {
+    const char *dir = absolute_env(env);
+    if (dir) return snprintf(out, size, "%s", dir) < (int)size;
     char home[PATHS_LEN];
-    return paths_home(home, sizeof home) && snprintf(out, size, "%s/.local/state", home) < (int)size;
+    return paths_home(home, sizeof home) && snprintf(out, size, "%s/%s", home, fallback) < (int)size;
 }
+
+bool paths_state(char *out, size_t size) { return xdg_home("XDG_STATE_HOME", ".local/state", out, size); }
+bool paths_data_home(char *out, size_t size) { return xdg_home("XDG_DATA_HOME", ".local/share", out, size); }
+bool paths_cache(char *out, size_t size) { return xdg_home("XDG_CACHE_HOME", ".cache", out, size); }
 
 static bool is_dir(const char *path) {
     struct stat st;

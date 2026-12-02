@@ -1,6 +1,7 @@
 #include "palette.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 /* The look every pac tool shares. The normal palette is calm and dim; the high one is black and
  * white, with nothing dimmed. The contrast of each color is checked by pacommon's tests. */
@@ -97,5 +98,28 @@ bool pac_palette_meanings_apart(const PacPalette *p, char *why, size_t size) {
             return false;
         }
     }
+    return true;
+}
+
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool pac_hex_color(const char *text, uint8_t rgba[4], bool *has_alpha) {
+    if (!text) return false;
+    if (*text == '#') text++;
+    size_t n = strlen(text);
+    if (n != 3 && n != 4 && n != 6 && n != 8) return false;
+    int d[8];
+    for (size_t i = 0; i < n; i++)
+        if ((d[i] = hex_digit(text[i])) < 0) return false;
+    uint8_t c[4] = { 0, 0, 0, 255 };
+    size_t channels = n <= 4 ? n : n / 2;
+    for (size_t i = 0; i < channels; i++) c[i] = (uint8_t)(n <= 4 ? d[i] * 17 : d[2 * i] * 16 + d[2 * i + 1]);
+    for (int i = 0; i < 4; i++) rgba[i] = c[i];
+    if (has_alpha) *has_alpha = channels == 4;
     return true;
 }
