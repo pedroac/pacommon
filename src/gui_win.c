@@ -10,6 +10,8 @@
 #include <limits.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include "fileuri.h"
 #include "length.h"
 #include "utf8.h"
@@ -127,8 +129,8 @@ static const struct wl_surface_listener surface_listener = {
 static void layer_configure(void *data, struct zwlr_layer_surface_v1 *l, uint32_t serial, uint32_t width,
                             uint32_t height) {
     Win *w = data;
-    if (width) w->width = (int)width;
-    if (height) w->height = (int)height;
+    if (width && width <= WIN_SIZE_MAX) w->width = (int)width;
+    if (height && height <= WIN_SIZE_MAX) w->height = (int)height;
     zwlr_layer_surface_v1_ack_configure(l, serial);
     w->configured = true;
     w->handlers.redraw(w->data);
@@ -164,8 +166,8 @@ static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t width
     w->fullscreen = false;
     const uint32_t *st;
     wl_array_for_each(st, states) if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) w->fullscreen = true;
-    if (width > 0) w->width = width;     /* 0: the window's own size */
-    if (height > 0) w->height = height;
+    if (width > 0 && width <= WIN_SIZE_MAX) w->width = width;     /* 0: the window's own size */
+    if (height > 0 && height <= WIN_SIZE_MAX) w->height = height;
 }
 static void toplevel_close(void *data, struct xdg_toplevel *t) { Win *w = data; (void)t; w->running = false; }
 static void toplevel_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) { (void)d; (void)t; (void)w; (void)h; }
@@ -257,7 +259,14 @@ static void send_key(Win *w, uint32_t key) {
             break;
         }
     }
-    w->handlers.key(w->data, sym, text, held_mods(w));
+    unsigned held = held_mods(w);
+    /* Ctrl+C, Ctrl+V and the others are the letter's place on the keyboard, not the letter of the layout in use: with a Russian or Greek
+     * layout the key that is C on a Latin one must still copy. */
+    if ((held & FIELD_CTRL) && sym >= 0x80 && w->keymap) {
+        const xkb_keysym_t *base;
+        if (xkb_keymap_key_get_syms_by_level(w->keymap, code, 0, 0, &base) > 0 && base[0] > 0x20 && base[0] < 0x7f) sym = base[0];
+    }
+    w->handlers.key(w->data, sym, text, held);
 }
 
 static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key,
@@ -353,6 +362,7 @@ static void apply_cursor(Win *w) {
         [WIN_CURSOR_TEXT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
         [WIN_CURSOR_GRAB] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB,
         [WIN_CURSOR_GRABBING] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING,
+        [WIN_CURSOR_CROSSHAIR] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR,
     };
     wp_cursor_shape_device_v1_set_shape(w->cursor_device, w->pointer_serial, shapes[w->cursor]);
 }
@@ -380,6 +390,7 @@ static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, str
     Win *w = data;
     (void)p; (void)serial; (void)s;
     w->pointer_in = false;
+    if (w->handlers.pointer_leave) w->handlers.pointer_leave(w->data);
 }
 
 static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
@@ -600,6 +611,18 @@ static const struct wl_data_device_listener device_listener = {
 
 /* What is put in the clipboard: whoever pastes asks for it by a file descriptor, and until another program copies something this
  * window answers. */
+/* write() that a closed reader cannot answer with SIGPIPE (which ends the process): the signal is blocked for the call and, if it came, taken. */
+static ssize_t write_nosigpipe(int fd, const void *data, size_t n) {
+    sigset_t pipe_sig, old;
+    sigemptyset(&pipe_sig);
+    sigaddset(&pipe_sig, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_sig, &old);
+    ssize_t w = write(fd, data, n);
+    if (w < 0 && errno == EPIPE) sigtimedwait(&pipe_sig, NULL, &(struct timespec){ 0, 0 });
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    return w;
+}
+
 static void source_target(void *d, struct wl_data_source *s, const char *mime) { (void)d; (void)s; (void)mime; }
 static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) {
     Win *w = data;
@@ -608,7 +631,7 @@ static void source_send(void *data, struct wl_data_source *s, const char *mime, 
         const char *p = w->copy_text;
         size_t left = strlen(p);
         while (left > 0) {
-            ssize_t n = write(fd, p, left);
+            ssize_t n = write_nosigpipe(fd, p, left);
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) break;
             p += n;
@@ -658,6 +681,7 @@ static char *read_offer(Win *w, struct wl_data_offer *offer, const char *mime, s
     size_t cap = 4096, len = 0;
     char *buf = malloc(cap);   /* the size of a list of files is only known when it has been read */
     bool ok = buf != NULL;
+    long long deadline = now_ms() + 1000;   /* all of it, not each wait: a slow trickle must not hold the window */
     while (ok) {
         if (len + 1 >= cap) {
             if (cap >= WIN_FILES_MAX) { ok = false; break; }
@@ -667,8 +691,9 @@ static char *read_offer(Win *w, struct wl_data_offer *offer, const char *mime, s
             cap *= 2;
         }
         struct pollfd p = { .fd = fds[0], .events = POLLIN };
-        int r = poll(&p, 1, 1000);
-        if (r <= 0) { ok = false; break; }   /* the owner did not answer */
+        long long left = deadline - now_ms();
+        int r = left > 0 ? poll(&p, 1, (int)left) : 0;
+        if (r <= 0) { ok = false; break; }   /* the owner did not answer, or too slowly */
         ssize_t n = read(fds[0], buf + len, cap - 1 - len);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
@@ -719,6 +744,12 @@ static char *uri_list_paths(const char *text, size_t len, bool gnome, bool *cut)
 }
 
 bool win_paste(Win *w, char *out, size_t size) {
+    if (w->copy_source) {   /* ours: this window could not answer its own request while it waits */
+        size_t n = strlen(w->copy_text);
+        if (n == 0 || n >= size) return false;
+        memcpy(out, w->copy_text, n + 1);
+        return true;
+    }
     if (!w->selection || !w->selection_mime || size < 2) return false;
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) < 0) return false;
@@ -729,9 +760,11 @@ bool win_paste(Win *w, char *out, size_t size) {
     char raw[512];
     size_t len = 0;
     bool ok = true;
+    long long deadline = now_ms() + 500;
     for (;;) {
         struct pollfd p = { .fd = fds[0], .events = POLLIN };
-        int r = poll(&p, 1, 500);
+        long long left = deadline - now_ms();
+        int r = left > 0 ? poll(&p, 1, (int)left) : 0;
         if (r <= 0) { ok = false; break; }   /* the owner did not answer */
         ssize_t n = read(fds[0], raw + len, sizeof(raw) - 1 - len);
         if (n < 0 && errno == EINTR) continue;
@@ -773,7 +806,7 @@ static bool write_all(int fd, const char *data, size_t n) {
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);   /* a reader that stops reading does not stop us */
     size_t done = 0;
     while (done < n) {
-        ssize_t w = write(fd, data + done, n - done);
+        ssize_t w = write_nosigpipe(fd, data + done, n - done);
         if (w > 0) { done += (size_t)w; continue; }
         if (w < 0 && errno == EINTR) continue;
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
@@ -838,9 +871,8 @@ static Payload *payload_build(Win *w, const char *const *paths, size_t n, bool c
     if (!p) return NULL;
     p->win = w;
     p->cut = cut;
-    size_t cu = 0, cg = 0, ct = 0, count = 0;
+    size_t cg = 0, count = 0;
     bool ok = grow_append(&p->gnome, &p->n_gnome, &cg, cut ? "cut" : "copy", cut ? 3 : 4);
-    (void)cu; (void)ct;
     size_t cap_u = 0, cap_t = 0;
     for (size_t i = 0; ok && i < n; i++) {
         const char *path = paths[i];
@@ -895,6 +927,12 @@ void win_clear_clipboard(Win *w) {
     wl_display_flush(w->display);
 }
 
+const char *win_clipboard_ours(const Win *w, bool *cut) {
+    if (cut) *cut = false;
+    if (!w->clip || !w->clip->text) return NULL;
+    if (cut) *cut = w->clip->cut;
+    return w->clip->text;
+}
 bool win_clipboard_has_files(const Win *w) { return has_files(w); }
 
 char *win_paste_files(Win *w, bool *cut) {
@@ -1208,7 +1246,8 @@ static uint32_t anchor_bits(Anchor a) {
     }
 }
 
-Win *win_create(int width, int height, Anchor anchor, int margin, bool toplevel, const WinHandlers *handlers, void *data) {
+static Win *create(int width, int height, Anchor anchor, int margin, bool toplevel, const WinHandlers *handlers, void *data,
+                   const WinOverlay *ov) {
     Win *w = calloc(1, sizeof(*w));
     if (!w) return NULL;
     w->handlers = *handlers;
@@ -1247,6 +1286,10 @@ Win *win_create(int width, int height, Anchor anchor, int margin, bool toplevel,
         win_destroy(w);
         return NULL;
     }
+    struct wl_output *on = NULL;   /* the screen of an overlay: by name, since the order of the screens is each connection's own */
+    if (ov && ov->output && ov->output[0])
+        for (int i = 0; i < w->output_count; i++)
+            if (strcmp(w->outputs[i].name, ov->output) == 0) on = w->outputs[i].output;
 
     double known = 0, guess = PAC_DPI_DEFAULT / 25.4, shortest = 0;
     const Output *out = likely_output(w);
@@ -1283,19 +1326,44 @@ Win *win_create(int width, int height, Anchor anchor, int margin, bool toplevel,
         xdg_toplevel_set_app_id(w->toplevel, app_name);
         xdg_toplevel_set_min_size(w->toplevel, width, height);
     } else {
-        w->layer = zwlr_layer_shell_v1_get_layer_surface(w->layer_shell, w->surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+        w->layer = zwlr_layer_shell_v1_get_layer_surface(w->layer_shell, w->surface, on,
+                                                         ov ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP,
                                                          app_name);
         zwlr_layer_surface_v1_add_listener(w->layer, &layer_listener, w);
         zwlr_layer_surface_v1_set_size(w->layer, (uint32_t)width, (uint32_t)height);
         zwlr_layer_surface_v1_set_anchor(
             w->layer, anchor_bits(anchor) | (height ? 0 : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM));
         zwlr_layer_surface_v1_set_margin(w->layer, margin, margin, margin, margin);
+        if (ov && ov->fill) {   /* the whole output, over the panels too */
+            zwlr_layer_surface_v1_set_anchor(w->layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                                           ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+            zwlr_layer_surface_v1_set_exclusive_zone(w->layer, -1);
+        }
         zwlr_layer_surface_v1_set_keyboard_interactivity(
-            w->layer, w->layer_shell_version >= 4 ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
-                                                  : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+            w->layer, ov ? (ov->keyboard ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+                                         : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE)
+                         : w->layer_shell_version >= 4 ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
+                                                       : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
     }
     wl_surface_commit(w->surface);
     return w;
+}
+
+Win *win_create(int width, int height, Anchor anchor, int margin, bool toplevel, const WinHandlers *handlers, void *data) {
+    return create(width, height, anchor, margin, toplevel, handlers, data, NULL);
+}
+
+Win *win_create_overlay(int width, int height, Anchor anchor, int margin, const WinOverlay *overlay, const WinHandlers *handlers,
+                        void *data) {
+    return create(width, height, anchor, margin, false, handlers, data, overlay);
+}
+
+void win_set_input(Win *w, bool takes_input) {
+    if (!w->surface) return;
+    struct wl_region *region = takes_input ? NULL : wl_compositor_create_region(w->compositor);
+    wl_surface_set_input_region(w->surface, region);   /* NULL: all of it; an empty region: none, the pointer goes through */
+    if (region) wl_region_destroy(region);
+    wl_surface_commit(w->surface);
 }
 
 void win_destroy(Win *w) {
@@ -1315,6 +1383,7 @@ void win_destroy(Win *w) {
     offer_free(w->selection);
     offer_free(w->dnd);
     if (w->copy_source) wl_data_source_destroy(w->copy_source);
+    explicit_bzero(w->copy_text, sizeof(w->copy_text));
     payload_free(w->clip);   /* a source that is gone cannot be asked for its data: the others' paste then finds nothing */
     payload_free(w->drag);
     if (w->data_device) wl_data_device_release(w->data_device);

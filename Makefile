@@ -16,7 +16,7 @@ ALL_CFLAGS := $(CFLAGS) $(GUARD_CFLAGS) -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -f
               -fstack-clash-protection $(CET_CFLAGS) -fPIE -MMD -MP -Isrc
 ALL_LDFLAGS := $(LDFLAGS) -Wl,--as-needed -pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack
 
-SRCS = $(addprefix src/,atomic_file.c cmdjob.c config_file.c daemon_value.c field.c fileuri.c fontfind.c language.c layout.c layout_detect.c layout_text.c length.c loop.c palette.c paths.c setting.c speech.c textinput.c utf8.c)
+SRCS = $(addprefix src/,atomic_file.c cmdjob.c config_file.c daemon_value.c field.c fileuri.c fontfind.c language.c layout.c layout_detect.c layout_text.c length.c loop.c md5.c palette.c paths.c setting.c speech.c textedit.c textinput.c thumbnail.c utf8.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
 # layout.c is also built with -DNO_I18N, as a tool built with I18N=0 gets it; only checked to compile.
@@ -105,11 +105,26 @@ HAVE_IMAGE := $(shell pkg-config --exists $(IMAGE_PKGS) 2>/dev/null && echo 1)
 IMAGE_CFLAGS := $(shell pkg-config --cflags $(IMAGE_PKGS) 2>/dev/null)
 IMAGE_LIBS := $(shell pkg-config --libs $(IMAGE_PKGS) 2>/dev/null)
 
-build/pacimage-test: tests/pacimage_test.c src/pacimage.c | build
+build/pacimage-test: tests/pacimage_test.c src/pacimage.c src/img_common.h | build
 	$(CC) $(ALL_CFLAGS) $(IMAGE_CFLAGS) $(ALL_LDFLAGS) $^ -o $@ $(IMAGE_LIBS)
 
-test: build/test $(if $(HAVE_IMAGE),build/pacimage-test) $(if $(HAVE_TEXT),build/text-test build/text-test-plain) $(if $(HAVE_DRAW),build/textdraw-test build/textdraw-test-plain)
+# The pictures drawn with Cairo (gui_img.c, icon_theme.c): built and tested where their libraries are installed.
+PICTURE_PKGS = cairo libjpeg libwebp
+HAVE_PICTURE := $(shell pkg-config --exists $(PICTURE_PKGS) 2>/dev/null && echo 1)
+PICTURE_CFLAGS := $(shell pkg-config --cflags $(PICTURE_PKGS) 2>/dev/null)
+PICTURE_LIBS := $(shell pkg-config --libs $(PICTURE_PKGS) 2>/dev/null)
+PICTURE_SRCS = tests/picture_test.c src/gui_img.c src/icon_theme.c src/paths.c
+
+build/picture-test: $(PICTURE_SRCS) src/img_common.h | build
+	$(CC) $(filter-out -MMD -MP,$(ALL_CFLAGS)) $(PICTURE_CFLAGS) $(ALL_LDFLAGS) $(PICTURE_SRCS) -o $@ $(PICTURE_LIBS)
+
+test: build/test $(if $(HAVE_PICTURE),build/picture-test) $(if $(HAVE_IMAGE),build/pacimage-test) $(if $(HAVE_TEXT),build/text-test build/text-test-plain) $(if $(HAVE_DRAW),build/textdraw-test build/textdraw-test-plain)
 	./build/test
+ifeq ($(HAVE_PICTURE),1)
+	./build/picture-test
+else
+	@echo "gui_img and icon_theme not tested: Cairo, libjpeg or libwebp not found by pkg-config"
+endif
 ifeq ($(HAVE_IMAGE),1)
 	./build/pacimage-test
 else
@@ -133,6 +148,10 @@ sanitize:
 	mkdir -p build
 	$(CC) -g -fsanitize=address,undefined -Isrc $(SRCS) tests/test.c -o build/test-sanitize -lm
 	./build/test-sanitize
+ifeq ($(HAVE_PICTURE),1)
+	$(CC) -g -fsanitize=address,undefined -Isrc $(PICTURE_CFLAGS) $(PICTURE_SRCS) -o build/picture-test-sanitize $(PICTURE_LIBS) -lm
+	./build/picture-test-sanitize
+endif
 ifeq ($(HAVE_IMAGE),1)
 	$(CC) -g -fsanitize=address,undefined -Isrc $(IMAGE_CFLAGS) src/pacimage.c tests/pacimage_test.c -o build/pacimage-test-sanitize $(IMAGE_LIBS)
 	./build/pacimage-test-sanitize

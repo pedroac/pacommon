@@ -58,7 +58,7 @@ stable (or staging) and which compositors have it before depending on it.
 | FriBidi | right-to-left text (translated builds): `textlayout.c` uses `fribidi_get_bidi_types`, `fribidi_get_bracket_types`, `fribidi_get_par_direction`, `fribidi_get_par_embedding_levels_ex` | 1.0.17 | https://github.com/fribidi/fribidi (`/usr/include/fribidi/fribidi-bidi.h`) |
 | libpng | `pacimage.c`: the simplified API (`png_image_begin_read_from_memory`, `png_image_finish_read` into `PNG_FORMAT_BGRA`) | 1.6.59 | http://www.libpng.org/pub/png/libpng-manual.txt (`/usr/include/libpng16/png.h`) |
 | libjpeg-turbo | `pacimage.c`, `gui_img.c`: `jpeg_mem_src`, `JCS_EXT_BGRX` output | 3.2.1 | `/usr/include/jpeglib.h`, https://libjpeg-turbo.org/ |
-| libwebp | `pacimage.c`, `gui_img.c`: `WebPDecode` into external memory, `MODE_bgrA` | 1.6.0 | `/usr/include/webp/decode.h` |
+| libwebp | `pacimage.c`, `gui_img.c`: `WebPDecode` into external memory, `MODE_bgrA`. `img_common.h` finds the first `ANMF` chunk of an animation itself ([container spec](https://developers.google.com/speed/webp/docs/riff_container)) and decodes it as a still picture, without libwebpdemux | 1.6.0 | `/usr/include/webp/decode.h` |
 | libjxl | `pacimage.c`: `JxlDecoder` events `BASIC_INFO` and `FULL_IMAGE`, one frame, `JxlDecoderSetKeepOrientation` | 0.13.0 | `/usr/include/jxl/decode.h`, https://libjxl.readthedocs.io/ |
 | libavif | `pacimage.c`: `avifDecoder` over memory, `avifImageYUVToRGB` into `AVIF_RGB_FORMAT_BGRA` (premultiplied), `irot` and `imir` | 1.4.2 | `/usr/include/avif/avif.h`, https://github.com/AOMediaCodec/libavif |
 | xkbcommon | keyboard layouts | not checked | https://xkbcommon.org/doc/current/ |
@@ -101,6 +101,18 @@ one is a missing feature, said once.
 | `pw-play`, `paplay` | pacreact | playing sounds | https://www.pipewire.org/ |
 | `wpctl` | pacpeek | volumes | https://www.pipewire.org/ |
 | `makoctl`, `dunstctl` | pacpeek | counting notifications | https://gitlab.freedesktop.org/emersion/mako |
+| `wf-recorder` (0.6) | pacrec | recording the screen, or a part of it, into a file (wlr-screencopy), stopped with SIGINT | `wf-recorder --help`, https://github.com/ammen99/wf-recorder |
+| `ffmpeg` (9.1) | pacrec | listening to PipeWire/PulseAudio (`-f pulse -i @DEFAULT_MONITOR@`, `@DEFAULT_SOURCE@`, `amix`) and putting the picture and the sound together | https://ffmpeg.org/ffmpeg.html |
+| `parec` | paconf, pacrec | the level of a sound: raw samples of a source (`--device=@DEFAULT_MONITOR@`) | https://www.freedesktop.org/wiki/Software/PulseAudio/ |
+
+## Protocols pacrec uses besides the ones above
+
+| Protocol | For | Documentation |
+| --- | --- | --- |
+| `xdg-output-unstable-v1` (v2) | where each screen is in the compositor's space (`logical_position`): wlroots' `wl_output` says 0, 0 | https://wayland.app/protocols/xdg-output-unstable-v1 |
+| `wlr-foreign-toplevel-management-unstable-v1` (v3) | the windows that exist and their titles | https://wayland.app/protocols/wlr-foreign-toplevel-management-unstable-v1 |
+| `pac-window-workspaces-v1` (v3) | where a window is and what is above it: `protocol/pac-window-workspaces-v1.xml` | the file, and pacland's `docs/decisions.md` |
+| StatusNotifierItem (D-Bus, sd-bus) | the icon in the tray: https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/ (pacbar is the host) | `/usr/include/systemd/sd-bus.h`, `man sd_bus_add_object_vtable` |
 
 ## Specifications
 

@@ -96,11 +96,12 @@ src/              the source, all of it in this folder:
   atomic_file.[ch]  a file written whole or not at all
   textdraw.[ch]     text drawn right in every script (Cairo, over textlayout)
   gui_*.[ch]        the GUI layer: kit (widgets, colors, speech), win (Wayland window), icons, img
+  img_common.h      what gui_img.c and pacimage.c share (static inline: nothing more to link)
   layout.[ch]       keyboard layouts and the picker      layout_detect.[ch]  the system's own layout
   layout_text.[ch]  the picker's words, shown and said
   tunables.h        sizes, limits, defaults
 pac.mk            install rules for the tools' Makefiles   pac.conf     the shared settings, example
-tests/test.c      unit tests                            tests/distros.sh  tests on other distributions
+tests/test.c      unit tests (*_test.c: those that need libraries)   tests/distros.sh  tests on other distributions
 docs/             using, configuration, accessibility, platform, apis, decisions, development
 ```
 

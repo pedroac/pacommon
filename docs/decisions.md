@@ -670,6 +670,16 @@ Open, found against the new principles and not changed:
 - **Not tried:** no window was opened after the move (the build and the display-free tests only).
 - **When:** 2026-11-23
 
+## 2026-11-30: a surface over the whole screen, a click-through one, and `cmdjob` stops passing blocked signals on
+
+- **Done (for pacrec, a screen recorder):** `gui_win` has `win_create_overlay` (a layer surface in the OVERLAY layer, on a screen chosen by name, filling it with an exclusive zone of -1, or placed by anchor and margin like `win_create`'s; with or without the keyboard), `win_set_input(w, false)` (an empty input region: the pointer goes through it) and `WIN_CURSOR_CROSSHAIR`. `win_create` is the same as before (`create` with no overlay).
+- **Why:** a recorder darkens what is not recorded and lets a person choose over it; a small window must stay above full-screen windows. Neither fits the TOP layer pop-up the settings windows are. The screen is chosen by name because each connection numbers the screens in its own order.
+- **Not in `gui_win`:** the position of a screen. `wl_output` says 0, 0 in wlroots; xdg-output does say it, and pacrec asks that on its own connection (`screens.c`) so that no other tool has a new protocol to generate. If a second tool needs it, it moves here.
+- **Done:** `job_start` (`cmdjob.c`) starts the command with an empty signal mask. A caller that blocks SIGINT and SIGTERM to catch them while it waits (as paconf's and pacrec's loops do) had passed the block to its children, so a command could not be interrupted by them. paconf never noticed because it kills its `parec` with SIGKILL; pacrec stops `wf-recorder` and `ffmpeg` with SIGINT, which they need to finish their files. Test: pacrec's `tests/test.c` (`test_signal_mask`).
+- **Done:** `protocol/pac-window-workspaces-v1.xml`, version 3: `get_geometry` and `geometry` (the box of a window in the compositor's space and its place in the stack). Copied to pacland's `pacommon/`, where it is implemented. pacbar uses version 2 and is not changed.
+- **Not tried:** more than one overlay in a compositor other than pacland; a screen that is scaled or rotated.
+- **When:** 2026-11-30
+
 ## gui_win and gui_icons: what a video player needed (pacvideo)
 
 - **Done (the assistant):** `gui_win` has `win_pointer_in` (the pointer is over the window now: a controls bar that shows on hover has to know when the pointer left, and `WinHandlers.pointer` has no event for that, so a new button code would have changed what every tool receives), `win_fullscreen` (what the compositor's last configure said) and `win_set_fullscreen` (a normal window only). `gui_icons` has `icon_volume`, the speaker with its waves by level 0 to 3, so that a volume reads as it does in pacbar and pacreact. Untested by pacommon's own tests, which need no display: they are exercised by pacvideo on a Wayland session.
@@ -681,3 +691,57 @@ Open, found against the new principles and not changed:
 - **Cost:** two new dependencies for a tool that uses it (libjxl, libavif). `gui_img` is not changed: its EXIF walk is repeated in `pacimage.c` (about 35 lines) rather than made to depend on both. Merging them (`gui_img` on top of `pacimage`) is left for when a tool needs both.
 - **Not done:** color profiles (sRGB assumed, so HDR or wide-gamut files look flat), animation, the AVIF `clap` crop, decoding smaller than the picture (`gui_img`'s `want`).
 - **When:** 2026-11-28
+
+## 2026-12-02: one set of UTF-8 helpers instead of a copy in each tool
+
+- **Decided:** `utf8.[ch]` gets `utf8_boundary` (cut back to a character start), `utf8_encode` and `utf8_scrub`, and the tools use them in place of their own: the `& 0xC0 == 0x80` loops (pacland, pacmenu, paconf, pacreact, pacreactd, pacterm, pacout), `utf8_len` and the validity loop (pacreactd, now `utf8_decode` and `utf8_plain`), `utf8_step` (pacreact), `encode_utf8`, `scrub_utf8` and the decoder in render (pacgreet).
+- **Why:** these were the same few lines written a dozen times, and they differed (some accepted overlong forms or surrogates, some did not). One tested copy, as with `utf8_decode`.
+- **Behavior:** a lone surrogate escape in greetd's JSON still shows as `???`, as before. pacgreet's renderer now steps one byte over a broken sequence (it used to step over what looked like its length).
+- **Not moved:** pacmenu's and pacout's "first letter of a name" loop, and pacland's forward skip to the next boundary: they read forward, not back.
+- **When:** 2026-12-02
+
+## 2026-12-02: `paths_cache` and `paths_data_home`; the tools use `paths_*` and `atomic_write`
+
+- **Decided:** `paths.[ch]` gets `paths_cache` ($XDG_CACHE_HOME or ~/.cache) and `paths_data_home` (the person's own data folder), the same way `paths_state` and `paths_config` are. pacreact (`state.c`, `util.c`, `icon.c`), paconf (`conf.c`, `adm.c`, `avatar.c`), pacgreet (`store.c`), pacpaper, pacbar (`theme_icon.c`) and pacfiles read these folders through them instead of `getenv`. pacreact's `alerts` and `timers` files are written with `atomic_write` (it had its own `state_create` + `rename`, with no `fsync`), and `state_create` is gone.
+- **Why:** each tool decided for itself what an empty or relative `$XDG_*` means (some took a relative path, some did not), and pacreact's writer was the one the 2026-11-18 entry left out.
+- **Behavior:** a relative `$XDG_*_HOME` is now ignored everywhere, as `paths.c` always did. pacreact no longer falls back to `/tmp` for its state when there is no `$HOME`: it reads and saves nothing.
+- **Not moved:** `$XDG_RUNTIME_DIR` (each socket has its own fallback), pacgreet's `sessions_load` (it reads the system folders only, on purpose: `paths_data` would add the greeter user's own), and the `rename` of downloads and PNGs in paconf and pacpaper (they are not a buffer written at once).
+- **When:** 2026-12-02
+
+## 2026-12-02: `pac_hex_color`; pacpeek's query runs its programs with `cmdjob`
+
+- **Decided:** `palette.[ch]` gets `pac_hex_color` ("#rgb", "#rgba", "#rrggbb", "#rrggbbaa", the "#" optional; `has_alpha` says which). pacolor's `color_parse`, pacpaper's `paper_color_parse` and pacland's `parse_color` are now wrappers that keep only the forms they accept (pacland: the "#" is required, no alpha; pacpaper: no alpha). pacpeek's `query.c` ran `wpctl`, `pacreact`, `makoctl` and `dunstctl` with its own `posix_spawn`, pipe, C-locale environment and line reader; it uses `job_start`, `job_read` and `job_kill` now, and keeps its one epoll descriptor.
+- **Why:** three tools had a hex color parser each (they differed in whether the "#" was needed), and `query.c` was `cmdjob` written again.
+- **Behavior:** pacpeek keeps 64 KiB of a program's output (`QUERY_OUT_MAX`) where it used to read it as a stream, so a `makoctl list` of more than 64 KiB counts fewer notifications. A first line longer than 255 bytes used to be skipped; it is now cut at 63.
+- **Not moved:** the `sh -c` launchers of pacmenu, pacbar and pacgreet and pacterm's `xdg-open`: `job_spawn_detached` runs the program with `LC_ALL=C`, which a program the person asked for must not get. pacreactd's `spawn_run` (it closes every inherited descriptor with `close_range`, which `job_start` does not do: needs its own look). paconf's `popen("locale -a")` and `fc-list` (blocking, fixed command; `cmdjob` is for what never blocks). The key-repeat `timerfd` of pacmenu, paclock, pacolor and pacgreet: it is `win_repeat` of `gui_win` written again, and goes with those tools having their own windows.
+- **When:** 2026-12-02
+
+## 2026-12-02: `kit_fonts_persist`, `Kit.panel_w`: pacauth uses `gui_win` and `gui_kit`
+
+- **Decided:** pacauth's own `win.c` and `kit.c` (copies from paconf's older ones) are gone: it uses `gui_win` and `gui_kit`. Two things pacauth had that these lacked are added: `kit_fonts_persist` and `kit_shutdown` (the fonts of a `Kit` live until the end of the process, for a tool that makes a `Kit` more than once; off by default, so no other tool changes) and `Kit.panel_w`, `panel_h` (a panel in the middle of a bigger window, such as an overlay over the screen: `kit_frame` and the helpers that need the width use it and `kit_frame` does not wipe what is around it).
+- **Why:** the copy had drifted (no clipboard of files, no tooltips, no text box), and the next fix to the window would have had to be made twice. The crash that `kit_shutdown` stops (a second dialog drawing with freed faces) was found in pacauth and would have been found again in any tool that opens a dialog twice.
+- **Cost:** 12 KiB more in pacauth, and the libraries `gui_img` brings.
+- **When:** 2026-12-02
+
+## 2026-12-02: paconf's program filter is a `TextEdit`
+
+- **Decided:** the filter above the programs of pacmemory, paccpu, pacgpu and pacstorage (`pfilter.c`) is a `TextEdit` drawn with `kit_edit_draw`, typed in with `kit_edit_key` and clicked with `kit_edit_pointer`, instead of a `Field` with its own paste and a caret that was always at the end. It now has a caret that moves, a selection (Shift with the cursor keys, the mouse, Ctrl+A), copy, cut, and typing over the selection, as pacfiles and pacweb's text boxes.
+- **Why:** it is a box for what is typed in plain sight, which is what `TextEdit` is for; `Field` is for what is only edited at its end and is wiped (a password), or what is typed again when the layout changes (the key test box of paconf's keyboard page, which stays a `Field`).
+- **Checked:** in a headless sway, with `wtype` and `wl-paste`: typing, the caret, a Shift selection, Ctrl+C (the clipboard had the selection), Ctrl+A and typing over it, Ctrl+V, BackSpace and Delete. **Not checked:** the mouse (no pointer there).
+- **Not moved:** the name boxes of the user pages (`usrui`, `admui`): they draw and take focus through paconf's own `text_field` and the form's focus order, and need that redone with the text box, which was not.
+- **When:** 2026-12-02
+
+## 2026-12-02: review fixes: `#` in values, shortcuts by key position, `loop` as a table
+
+- **Decided:** (1) In a `.conf`, `#` starts a comment at the start of a line or after a space or tab, but not as the first character of a value: `color = #3b82f6` keeps its color, `a#b` is one word. (2) `pac_config_path` ignores a relative `XDG_CONFIG_HOME` or `HOME`, as `paths.c` always did. (3) With Ctrl held and a key whose symbol is not ASCII (a Russian or Greek layout), `gui_win` sends the symbol that the key has in the first layout, so that Ctrl+C, V, X, A and U work on any layout. (4) `loop` keeps its handlers in a table indexed by fd (`LOOP_FDS_MAX`), not in allocated records: a removed fd is not called again, even if its event was already waiting. (5) `gui_win` ignores window sizes over `WIN_SIZE_MAX`; the pasting and dropping of text and files wait one overall time, not one for each wait; SIGPIPE is blocked around writes to a reader that may be gone; a text copied in the window is pasted in it without asking the compositor. (6) The images: a PNG's size is read from its header before cairo allocates. (7) `utf8_plain` refuses C1 controls (U+0080 to U+009F). (8) `thumb_thumbnailer` picks the first file by name; `layout_detect` takes the last Xorg file by name.
+- **Why:** each was found in a review of pacommon; the reasons are in the code comments. What was left then is in the next entry.
+- **Checked:** `make test` and `make sanitize`. **Not checked:** `gui_win` against a compositor (it compiles, with the protocol headers made by wayland-scanner).
+- **When:** 2026-12-02
+
+## 2026-12-02: review leftovers: shared helpers as `static inline`, animated WebP, no waiting for a command
+
+- **Decided:** (1) What two files share is a `static inline` function in a header (`img_common.h` for `gui_img.c` and `pacimage.c`, `fileuri_write` for `fileuri_encode` and `thumb_uri`, `icon_round_rect` for `gui_icons.c` and `kit_round_rect`), so that no tool has a new file to compile. `field.c` uses `utf8_decode`, which it already linked. (2) An animated WebP gives its first frame in `pacimage` (which promised it and refused the file) and in `gui_img`. The `ANMF` chunk is found by hand and decoded as a still picture. (3) `pac_font_fit` bisects, and a click in a text box lays the line out once (`pac_font_nearest`, `pac_text_nearest`). (4) `job_read` waits at most `JOB_EXIT_WAIT_MS` for a command that closed its output; then it returns, and the caller's deadline applies. (5) Icons are also looked for in the `pixmaps` folder of each data folder, before `/usr/share/pixmaps`.
+- **Why (2):** libwebpdemux would be one more library for every tool with pictures (principle 4), for about forty lines.
+- **Left as it is:** the decoder of `textlayout.c`, which is lenient on purpose (U+FFFD and go on) and would have to link `utf8.c`; `pac_config_path`, which would have to link `paths.c` and take its shorter limit; the memory file that `win_begin` makes for each frame (nothing measured says it matters); `cmdjob`'s static environment (not for two threads, said in the header).
+- **Checked:** `make test` and `make sanitize`, with `tests/picture_test.c` new. Every tool beside pacommon that has a Makefile, built and tested in copies. In a headless sway with a virtual keyboard (layouts `us,ru`): copy and paste within the window and with `wl-copy` and `wl-paste`, a reader that was already gone, Ctrl+C and Ctrl+V on the Russian layout, files on the clipboard. **Not checked:** the mouse, drag and drop, a layer surface, the `WIN_SIZE_MAX` limit (sway did not send such a size), other compositors and distributions.
+- **When:** 2026-12-02

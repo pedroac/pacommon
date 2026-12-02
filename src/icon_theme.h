@@ -29,7 +29,8 @@ void icons_free(void);
 
 /* `spec` is a name, a path, or alternatives "folder-download|folder": the first that exists wins.
  * `px` is the size in device pixels. On ICON_READY, *surface is px by px, owned by this module, and
- * *symbolic says it is a mask to be painted in the text's color. */
+ * *symbolic says it is a mask to be painted in the text's color. The surface is valid until the next icon_get, icons_free or
+ * icons_set_direction (a full cache starts again): draw it at once, do not keep it. */
 IconState icon_get(const char *spec, int px, cairo_surface_t **surface, bool *symbolic);
 
 #endif

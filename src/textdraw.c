@@ -270,25 +270,33 @@ void pac_font_show(cairo_t *cr, const char *s) {
     pac_font_text(cr, s, true);
 }
 
+/* `keep` of the `count` clusters of text (they begin at cuts) with an ellipsis: the first ones, or (keep_end) the last. What does not fit in
+ * out is cut: the width of what is left is what is measured. */
+static void fit_try(const char *text, const size_t *cuts, size_t count, size_t keep, bool keep_end, char *out, size_t size) {
+    if (keep_end) snprintf(out, size, "…%s", text + cuts[count - keep]);
+    else snprintf(out, size, "%.*s…", (int)cuts[keep], text);
+}
+
 void pac_font_fit(cairo_t *cr, const char *text, double max_w, bool keep_end, char *out, size_t size) {
     snprintf(out, size, "%s", text);
     if (pac_font_width(cr, out) <= max_w) return;
 
     char tmp[512];
     snprintf(tmp, sizeof(tmp), "%s", text);
-    for (;;) {
-        int written;
-        if (keep_end) {
-            size_t skip = pac_text_next_cluster(tmp, 0);
-            memmove(tmp, tmp + skip, strlen(tmp + skip) + 1);
-            written = snprintf(out, size, "…%s", tmp);
-        } else {
-            tmp[pac_text_prev_cluster(tmp, strlen(tmp))] = '\0';
-            written = snprintf(out, size, "%s…", tmp);
-        }
-        /* What does not fit in `out` is cut: the width of what is left is what is measured. */
-        if (written < 0 || !tmp[0] || pac_font_width(cr, out) <= max_w) return;
+    size_t cuts[sizeof tmp], count = 0, len = strlen(tmp);   /* where each cluster begins, and the end */
+    cuts[0] = 0;
+    for (; cuts[count] < len; count++) cuts[count + 1] = pac_text_next_cluster(tmp, cuts[count]);
+
+    /* The most clusters that fit with the ellipsis, at least one fewer than all of them: widths only grow as clusters are added, so bisect
+     * (as pac_text_fit does) rather than measure the text once for every cluster taken off. */
+    size_t keep = 0, high = count ? count - 1 : 0;
+    while (keep < high) {
+        size_t mid = (keep + high + 1) / 2;
+        fit_try(tmp, cuts, count, mid, keep_end, out, size);
+        if (pac_font_width(cr, out) <= max_w) keep = mid;
+        else high = mid - 1;
     }
+    fit_try(tmp, cuts, count, keep, keep_end, out, size);
 }
 
 double pac_font_caret(cairo_t *cr, const char *utf8, size_t at, int *dir) {
@@ -313,6 +321,25 @@ double pac_font_caret(cairo_t *cr, const char *utf8, size_t at, int *dir) {
     }
     if (dir) *dir = d ? d : (pac_text_language_rtl(text_language) ? -1 : 1);
     return x;
+}
+
+size_t pac_font_nearest(cairo_t *cr, const char *utf8, double x) {
+    cairo_font_face_t *primary = cairo_get_font_face(cr);
+    if (pac_font_ft(primary)) {
+        PacTextOptions options = text_options(primary);
+        cairo_matrix_t matrix;
+        cairo_get_font_matrix(cr, &matrix);
+        return pac_text_nearest(&options, utf8, x / matrix.xx);
+    }
+    size_t best = 0, at = 0, len = strlen(utf8);   /* Cairo's own font: each place is measured */
+    double best_d = HUGE_VAL;
+    for (;;) {
+        double d = fabs(pac_font_caret(cr, utf8, at, NULL) - x);
+        if (d < best_d) { best_d = d; best = at; }
+        if (at >= len) return best;
+        at++;
+        while (at < len && ((unsigned char)utf8[at] & 0xC0) == 0x80) at++;
+    }
 }
 
 double pac_font_preedit(cairo_t *cr, double x0, double baseline, const char *shown, size_t composing, int begin, int end,

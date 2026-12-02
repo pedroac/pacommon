@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "cmdjob.h"
+#include "tunables.h"
 #include <errno.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
@@ -36,11 +38,9 @@ void job_free(Job *j) {
 #define ENV_MAX 512
 static char *c_env[ENV_MAX + 2];
 static char lc_all[] = "LC_ALL=C";
-static bool c_env_done;
 
+/* The environment for a command: ours but for the language, taken now (a setenv made since the last command counts). */
 static void env_init(void) {
-    if (c_env[0] || c_env_done) return;
-    c_env_done = true;
     size_t n = 0;
     for (char **e = environ; e && *e && n < ENV_MAX; e++)
         if (strncmp(*e, "LC_ALL=", 7) != 0 && strncmp(*e, "LANGUAGE=", 9) != 0) c_env[n++] = *e;
@@ -81,17 +81,31 @@ bool job_start(Job *j, char *const argv[], const char *input, bool want_err, lon
     if (input) posix_spawn_file_actions_adddup2(&fa, in[0], 0);
     else posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
 
+    /* A caller that blocks SIGINT or SIGTERM to catch them while it waits would pass the block on: the command must be stopped by them. */
+    posix_spawnattr_t attr;
+    sigset_t none;
+    sigemptyset(&none);
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setsigmask(&attr, &none);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
     pid_t pid;
-    int rc = posix_spawnp(&pid, argv[0], &fa, NULL, argv, c_env);
+    int rc = posix_spawnp(&pid, argv[0], &fa, &attr, argv, c_env);
+    posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&fa);
     close(out[1]);
     if (input) {
         close(in[0]);
         if (rc == 0) {
+            /* SIGPIPE (a command that does not read) is blocked for the writes, and taken if it came. */
+            sigset_t pipe_sig, old;
+            sigemptyset(&pipe_sig);
+            sigaddset(&pipe_sig, SIGPIPE);
+            pthread_sigmask(SIG_BLOCK, &pipe_sig, &old);
             size_t n = strlen(input);
             ssize_t w = write(in[1], input, n);
             if (w == (ssize_t)n) w = write(in[1], "\n", 1);
-            (void)w;
+            if (w < 0 && errno == EPIPE) sigtimedwait(&pipe_sig, NULL, &(struct timespec){ 0, 0 });
+            pthread_sigmask(SIG_SETMASK, &old, NULL);
         }
         close(in[1]);
     }
@@ -124,8 +138,16 @@ int job_read(Job *j, bool *ok) {
         break;
     }
     if (j->cap > 0) j->buf[j->len] = '\0';
+    /* Its output is over, which as a rule means that it is ending. One that closed it and goes on is not waited for here: the caller comes
+     * back (the end of the output stays readable) and can give it up at the deadline with job_kill. The sleep keeps that from spinning. */
     int status = 0;
-    while (waitpid(j->pid, &status, 0) < 0 && errno == EINTR) {}
+    for (int waited = 0;; waited++) {
+        pid_t r = waitpid(j->pid, &status, WNOHANG);
+        if (r < 0 && errno == EINTR) continue;
+        if (r != 0) break;
+        if (waited >= JOB_EXIT_WAIT_MS) return 0;
+        nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    }
     *ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     close(j->fd);
     j->fd = -1;
@@ -154,6 +176,9 @@ bool job_spawn_detached(char *const argv[]) {
     }
     if (first == 0) {   /* the first child: it starts the program and is gone, so that the program belongs to init and nothing is left to wait for */
         setsid();
+        sigset_t none;   /* the program must not inherit a block that the caller put on signals (as job_start does) */
+        sigemptyset(&none);
+        pthread_sigmask(SIG_SETMASK, &none, NULL);
         pid_t second = fork();
         if (second != 0) _exit(second < 0 ? 1 : 0);
         int null = open("/dev/null", O_RDWR);

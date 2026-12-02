@@ -450,6 +450,28 @@ bool pac_text_layout(const PacTextOptions *o, const char *utf8, PacTextLine *out
 
 /* ---- the caret ---- */
 
+/* The caret next to character number `target` of a laid out line: after it, or (leading) before it, which is only for the first. */
+static int caret_beside(const PacTextLine *line, size_t target, bool leading, double *x_em) {
+    /* The cluster that has it: the last that starts at or before it (the characters of a run are in order). */
+    uint16_t start = 0;
+    for (size_t g = 0; g < line->count; g++)
+        if (line->glyphs[g].cluster <= target && line->glyphs[g].cluster >= start) start = line->glyphs[g].cluster;
+    double left = line->width, right = 0;
+    bool rtl = false;
+    for (size_t g = 0; g < line->count; g++) {
+        const PacTextGlyph *glyph = &line->glyphs[g];
+        if (glyph->cluster != start) continue;
+        if (glyph->pen < left) left = glyph->pen;
+        if (glyph->pen + glyph->advance > right) right = glyph->pen + glyph->advance;
+        rtl = glyph->level & 1;
+    }
+    if (left > right) return 0;                         /* no glyph for it (there were too many) */
+    /* After a character: where it ends as the text goes, its right side in a left-to-right run and its left side in a
+     * right-to-left one. At the start of the text: where the first begins, the other side. */
+    *x_em = leading ? (rtl ? right : left) : (rtl ? left : right);
+    return rtl ? -1 : 1;
+}
+
 int pac_text_caret(const PacTextOptions *o, const char *utf8, size_t at, double *x_em) {
     static PacTextLine line;
     *x_em = 0;
@@ -466,24 +488,27 @@ int pac_text_caret(const PacTextOptions *o, const char *utf8, size_t at, double 
         target = chars;
         leading = false;
     }
-    if (leading) target = 0;
+    return caret_beside(&line, target, leading, x_em);
+}
 
-    /* The cluster that has it: the last that starts at or before it (the characters of a run are in order). */
-    uint16_t start = 0;
-    for (size_t g = 0; g < line.count; g++)
-        if (line.glyphs[g].cluster <= target && line.glyphs[g].cluster >= start) start = line.glyphs[g].cluster;
-    double left = line.width, right = 0;
-    bool rtl = false;
-    for (size_t g = 0; g < line.count; g++) {
-        const PacTextGlyph *glyph = &line.glyphs[g];
-        if (glyph->cluster != start) continue;
-        if (glyph->pen < left) left = glyph->pen;
-        if (glyph->pen + glyph->advance > right) right = glyph->pen + glyph->advance;
-        rtl = glyph->level & 1;
+size_t pac_text_nearest(const PacTextOptions *o, const char *utf8, double x_em) {
+    static PacTextLine line;
+    if (!utf8 || !pac_text_layout(o, utf8, &line) || line.count == 0) return 0;
+
+    /* Every place a caret can go, from one layout: the start, and after each character that was laid out. */
+    double at_x = 0;
+    caret_beside(&line, 0, true, &at_x);
+    size_t best = 0, chars = 0;
+    double best_d = at_x > x_em ? at_x - x_em : x_em - at_x;
+    for (const char *p = utf8; *p && chars < line.chars; chars++) {
+        uint32_t cp;
+        p += decode(p, &cp);
+        if (!caret_beside(&line, chars, false, &at_x)) continue;
+        double d = at_x > x_em ? at_x - x_em : x_em - at_x;
+        if (d < best_d) {
+            best_d = d;
+            best = (size_t)(p - utf8);
+        }
     }
-    if (left > right) return 0;                         /* no glyph for it (there were too many) */
-    /* After a character: where it ends as the text goes, its right side in a left-to-right run and its left side in a
-     * right-to-left one. At the start of the text: where the first begins, the other side. */
-    *x_em = leading ? (rtl ? right : left) : (rtl ? left : right);
-    return rtl ? -1 : 1;
+    return best;
 }

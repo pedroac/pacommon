@@ -71,7 +71,49 @@ static void cut(const char *from, size_t n, const char *to) {
     if (f) { fwrite(buf, 1, n, f); fclose(f); }
 }
 
+/* An animated WebP gives its first frame, on its canvas; one that lies about where or how big that frame is, is refused. */
+static void check_animated(void) {
+    check_base("anim.webp", 1);
+    PacImage img = {0};
+    CHECK(pacimage_load("tests/images/anim-part.webp", &img), "anim-part.webp did not load");
+    if (img.pixels) {
+        CHECK(img.width == 16 && img.height == 8, "anim-part.webp is %dx%d", img.width, img.height);
+        CHECK(px(&img, 0, 0) == 0 && px(&img, 15, 7) == 0, "outside the frame is %08x, %08x", px(&img, 0, 0), px(&img, 15, 7));
+        CHECK(is(px(&img, 7, 3), 128, 0, 128, 0, 8), "in the frame is %08x", px(&img, 7, 3));
+        pacimage_free(&img);
+    }
+    uint8_t good[512];
+    FILE *f = fopen("tests/images/anim-part.webp", "rb");
+    size_t n = f ? fread(good, 1, sizeof good, f) : 0;
+    if (f) fclose(f);
+    size_t anmf = 0;
+    for (size_t i = 12; i + 24 <= n && !anmf; i++)
+        if (memcmp(good + i, "ANMF", 4) == 0) anmf = i;
+    CHECK(anmf != 0, "no ANMF in anim-part.webp");
+    if (!anmf) return;
+    /* offsets from "ANMF": 4 the chunk's size, 8 x / 2, 11 y / 2, 14 width - 1, 17 height - 1 */
+    static const struct { size_t at; uint8_t byte; } lies[] = {
+        { 4, 0xFF }, { 7, 0x7F }, { 4, 3 }, { 8, 0xFF }, { 10, 0xFF }, { 11, 0xFF }, { 14, 0xFF }, { 14, 2 }, { 17, 0xFF },
+    };
+    for (size_t i = 0; i < sizeof lies / sizeof *lies; i++) {
+        uint8_t bad[512];
+        memcpy(bad, good, n);
+        bad[anmf + lies[i].at] = lies[i].byte;
+        f = fopen("build/lie.webp", "wb");
+        if (f) { fwrite(bad, 1, n, f); fclose(f); }
+        check_refused("build/lie.webp");
+    }
+    for (size_t keep = 0; keep < n; keep += 3) {   /* cut anywhere: refused or loaded, never a crash */
+        f = fopen("build/lie.webp", "wb");
+        if (f) { fwrite(good, 1, keep, f); fclose(f); }
+        PacImage part = {0};
+        if (pacimage_load("build/lie.webp", &part)) pacimage_free(&part);
+    }
+    remove("build/lie.webp");
+}
+
 int main(void) {
+    check_animated();
     check_base("base.png", 0);
     check_base("base.webp", 1);
     check_base("base.jpg", 12);

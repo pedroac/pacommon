@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "gui_kit.h"
+#include "gui_icons.h"
 #include "gui_img.h"
 #include "fontfind.h"
 #include "textdraw.h"
@@ -19,6 +20,25 @@ static PacColor mix(PacColor a, PacColor b, double t) {
     return (PacColor){ a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t };
 }
 
+/* A tool that makes a Kit more than once (a dialog that comes and goes) keeps the fonts for as long as the process (kit_fonts_persist): Cairo keeps its own
+ * caches of the faces (keyed by the FT_Face pointer) past the window, and freeing FreeType between dialogs left them pointing at freed faces, so that the next
+ * dialog crashed in FT_Get_Char_Index. kit_shutdown ends them, once, at exit. */
+static bool fonts_persist, fonts_kept;
+static cairo_font_face_t *kept_regular, *kept_bold, *kept_symbols;
+
+void kit_fonts_persist(void) { fonts_persist = true; }
+
+void kit_shutdown(void) {
+    if (!fonts_kept) return;
+    cairo_font_face_t *faces[3] = { kept_regular, kept_bold, kept_symbols };
+    pac_font_finish(faces, 3);
+    kept_regular = kept_bold = kept_symbols = NULL;
+    fonts_kept = false;
+}
+
+static double kit_panel_w(const Kit *k) { return k->panel_w > 0 ? k->panel_w : win_width(k->win); }
+static double kit_panel_h(const Kit *k) { return k->panel_h > 0 ? k->panel_h : win_height(k->win); }
+
 bool kit_init(Kit *k, const UiOptions *o) {
     if (!pac_font_init()) return false;
     k->opt = *o;
@@ -27,11 +47,27 @@ bool kit_init(Kit *k, const UiOptions *o) {
     k->high = o->high_contrast;
     k->dirty = true;
     pac_font_set_language(o->language ? o->language : "");
-    k->regular = pac_font_load(o->font, PAC_FONTS_REGULAR, 0);
-    k->bold = pac_font_load(NULL, PAC_FONTS_BOLD, 0);
-    if (!k->regular) return false;
     static const char *const symbol_fonts[] = { "SymbolsNerdFont-Regular.ttf", "SymbolsNerdFontMono-Regular.ttf", NULL };
-    k->symbols = pac_font_load(NULL, symbol_fonts, 0);   /* optional */
+    if (fonts_kept) {
+        k->regular = kept_regular;
+        k->bold = kept_bold;
+        k->symbols = kept_symbols;
+    } else {
+        k->regular = pac_font_load(o->font, PAC_FONTS_REGULAR, 0);
+        k->bold = pac_font_load(NULL, PAC_FONTS_BOLD, 0);
+        if (!k->regular) {
+            if (k->bold) cairo_font_face_destroy(k->bold);
+            k->bold = NULL;
+            return false;
+        }
+        k->symbols = pac_font_load(NULL, symbol_fonts, 0);   /* optional */
+        if (fonts_persist) {
+            kept_regular = k->regular;
+            kept_bold = k->bold;
+            kept_symbols = k->symbols;
+            fonts_kept = true;
+        }
+    }
     if (o->speech) k->speaking = speech_open(app_name, o->language);
     const PacPalette *p = k->high ? &PAC_PALETTE_HIGH : &PAC_PALETTE_NORMAL;
     k->c.text = k->high ? p->text : (PacColor){ 1, 1, 1 };
@@ -49,8 +85,9 @@ bool kit_init(Kit *k, const UiOptions *o) {
 }
 
 void kit_destroy(Kit *k) {
-    cairo_font_face_t *faces[3] = { k->regular, k->bold, k->symbols };
     speech_close();
+    if (fonts_kept) return;   /* they go with kit_shutdown */
+    cairo_font_face_t *faces[3] = { k->regular, k->bold, k->symbols };
     pac_font_finish(faces, 3);
 }
 
@@ -206,12 +243,7 @@ int kit_hit_at(const Kit *k, double x, double y) {
 void kit_color(cairo_t *cr, PacColor c, double alpha) { cairo_set_source_rgba(cr, c.r, c.g, c.b, alpha); }
 
 void kit_round_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
-    cairo_new_sub_path(cr);
-    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-    cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-    cairo_close_path(cr);
+    icon_round_rect(cr, x, y, w, h, r);
 }
 
 void kit_set_font(Kit *k, cairo_t *cr, bool bold, double px) {
@@ -264,6 +296,67 @@ bool kit_is_focus(const Kit *k, int kind, int index) {
     return k->kbd && k->focus_kind == kind && k->focus_index == index;
 }
 
+/* ---- tooltips ---- */
+
+static long long tip_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+void kit_tip_begin(Kit *k) { k->tip[0] = '\0'; }
+
+void kit_tip_for(Kit *k, int kind, int index, const char *text) {
+    if (kind != 0 && k->hover_kind == kind && k->hover_index == index) snprintf(k->tip, sizeof(k->tip), "%s", text);
+}
+
+void kit_tip_motion(Kit *k, double x, double y, int kind, int index) {
+    k->tip_x = x;
+    k->tip_y = y;
+    if (kind == k->hover_kind && index == k->hover_index) return;   /* the same place: it keeps its time (and stays, if it is shown) */
+    if (k->tip_shown) k->dirty = true;
+    k->tip_shown = false;
+    k->tip_due = kind != 0 ? tip_now() + KIT_TIP_MS : 0;
+}
+
+void kit_tip_hide(Kit *k) {
+    if (k->tip_shown) k->dirty = true;
+    k->tip_shown = false;
+    k->tip_due = 0;
+}
+
+int kit_tip_timeout(const Kit *k) {
+    if (!k->tip_due) return -1;
+    long long left = k->tip_due - tip_now();
+    return left < 0 ? 0 : left > 100000 ? 100000 : (int)left;
+}
+
+void kit_tip_tick(Kit *k) {
+    if (!k->tip_due || tip_now() < k->tip_due) return;
+    k->tip_due = 0;
+    k->tip_shown = true;
+    k->dirty = true;
+}
+
+void kit_tip_draw(Kit *k, cairo_t *cr, double W, double H) {
+    if (!k->tip_shown || !k->tip[0]) return;
+    double s = k->ts, pad = 9 * s, h = 28 * s;
+    double w = kit_label_width(k, cr, k->tip, false, 13) + 2 * pad + 4 * s;   /* a little slack: a text that fits exactly is cut by rounding */
+    if (w > W - 8 * s) w = W - 8 * s;
+    double x = k->tip_x + 10 * s, y = k->tip_y + 22 * s;
+    if (x + w > W - 4 * s) x = W - 4 * s - w;
+    if (x < 4 * s) x = 4 * s;
+    if (y + h > H - 4 * s) y = k->tip_y - 8 * s - h;   /* no room below: above it */
+    kit_color(cr, k->c.card, 1);
+    kit_round_rect(cr, x, y, w, h, 7 * s);
+    cairo_fill(cr);
+    kit_color(cr, k->c.rule, 1);
+    cairo_set_line_width(cr, s);
+    kit_round_rect(cr, x + s / 2, y + s / 2, w - s, h - s, 7 * s);
+    cairo_stroke(cr);
+    kit_label(k, cr, x + pad, y + h / 2, w - 2 * pad, k->tip, false, 13, k->c.text);
+}
+
 bool kit_is_hover(const Kit *k, int kind, int index) {
     return k->hover_kind == kind && k->hover_index == index;
 }
@@ -309,7 +402,7 @@ void kit_toggle_switch(Kit *k, cairo_t *cr, double x, double cy, bool on) {
 
 
 double kit_pad_for(const Kit *k) {
-    double s = k->ts, W = win_width(k->win), pad = 20 * s;
+    double s = k->ts, W = kit_panel_w(k), pad = 20 * s;
     if (W - 2 * pad > UI_MAX_W * s) pad = (W - UI_MAX_W * s) / 2;
     return pad;
 }
@@ -320,7 +413,7 @@ double kit_pad(Kit *k) {
 }
 
 double kit_pad_wide(Kit *k, int *columns) {
-    double s = k->ts, W = win_width(k->win), pad = 20 * s, cap = UI_MAX_W * s;
+    double s = k->ts, W = kit_panel_w(k), pad = 20 * s, cap = UI_MAX_W * s;
     *columns = 1;
     if (W >= UI_TWO_COLUMNS_MIN * s) {
         *columns = 2;
@@ -339,12 +432,14 @@ void kit_rule(Kit *k, cairo_t *cr, double x, double y, double w) {
 
 /* The window's body and border, its title and the button that closes it. Returns where the content starts. */
 double kit_frame(Kit *k, cairo_t *cr, const char *title, int close_kind) {
-    double s = k->ts, W = win_width(k->win), H = win_height(k->win), pad = k->content_pad > 0 ? k->content_pad : 20 * s;
+    double s = k->ts, W = kit_panel_w(k), H = kit_panel_h(k), pad = k->content_pad > 0 ? k->content_pad : 20 * s;
     bool normal = win_toplevel(k->win);   /* a normal window: square, opaque, and closed by the compositor's own means */
-    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-    cairo_set_source_rgba(cr, 0, 0, 0, 0);
-    cairo_paint(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    if (k->panel_w == 0) {   /* a panel in a window of its own: what is around it is the caller's */
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    }
     if (normal) {
         kit_color(cr, k->c.bg, 1);
         cairo_rectangle(cr, 0, 0, W, H);
@@ -468,4 +563,185 @@ void kit_gauge(Kit *k, cairo_t *cr, double x, double y, double w, double h, doub
         cairo_rectangle(cr, x + w * tick - 1 * k->ts, y - 2 * k->ts, 2 * k->ts, h + 4 * k->ts);
         cairo_fill(cr);
     }
+}
+
+/* ---- editing a line of text ---- */
+
+TextEditKey kit_edit_key(Kit *k, TextEdit *e, uint32_t keysym, const char *text, unsigned held) {
+    unsigned mods = held | (win_held(k->win) & FIELD_SHIFT);   /* the key callback's `held` has no Shift */
+    TextEditKey r = textedit_key(e, keysym, text, mods);
+    char buf[TEXTEDIT_MAX];
+    switch (r) {
+    case TE_COPY:
+    case TE_CUT:
+        if (!textedit_has_selection(e)) return r == TE_CUT ? TE_IGNORED : TE_MOVED;
+        textedit_selected(e, buf, WIN_COPY_MAX < sizeof(buf) ? WIN_COPY_MAX : sizeof(buf));
+        win_copy(k->win, buf);
+        if (r == TE_CUT) textedit_delete_selection(e);
+        return r == TE_CUT ? TE_EDITED : TE_MOVED;
+    case TE_PASTE:
+        if (!win_paste(k->win, buf, sizeof(buf))) return TE_IGNORED;   /* nothing there, or not text */
+        r = textedit_insert(e, buf) ? TE_EDITED : TE_FULL;
+        explicit_bzero(buf, sizeof(buf));
+        return r;
+    default:
+        return r;
+    }
+}
+
+/* ---- text to select and copy ---- */
+
+void kit_select_set(TextEdit *e, const char *utf8) {
+    textedit_set_label(e, utf8);
+}
+
+TextEditKey kit_select_key(Kit *k, TextEdit *e, uint32_t keysym, unsigned held) {
+    unsigned mods = held | (win_held(k->win) & FIELD_SHIFT);
+    TextEditKey r = textedit_key_readonly(e, keysym, mods);
+    if (r != TE_COPY) return r;
+    if (!textedit_has_selection(e)) return TE_MOVED;
+    char buf[TEXTEDIT_MAX];
+    textedit_selected(e, buf, WIN_COPY_MAX < sizeof(buf) ? WIN_COPY_MAX : sizeof(buf));
+    win_copy(k->win, buf);
+    return TE_MOVED;
+}
+
+void kit_select_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double w, double px, PacColor color) {
+    kit_edit_draw(k, cr, e, x, cy, w, px, color, false);
+}
+
+bool kit_select_pointer(Kit *k, TextEdit *e, double x, double w, double px, double pointer_x, int button) {
+    return kit_edit_pointer(k, e, x, w, px, pointer_x, button);
+}
+
+void kit_begin(Kit *k) {
+    k->nhits = 0;
+    k->nsel = 0;
+}
+
+static bool sel_any(const Kit *k) {
+    for (int i = 0; i < KIT_SELS; i++)
+        if (textedit_has_selection(&k->sel[i].e)) return true;
+    return false;
+}
+
+static void sel_forget(Kit *k, int except) {
+    for (int i = 0; i < KIT_SELS; i++)
+        if (i != except) k->sel[i].e.anchor = k->sel[i].e.cursor = 0;
+}
+
+double kit_text(Kit *k, cairo_t *cr, double x, double cy, double max_w, const char *s, double px, PacColor c) {
+    if (k->nsel >= KIT_SELS) return kit_label(k, cr, x, cy, max_w, s, false, px, c);
+    KitSel *t = &k->sel[k->nsel++];
+    textedit_set_label(&t->e, s);
+    double h = px * k->ts * 1.45, w;
+    if (textedit_has_selection(&t->e) || t->e.dragging) {
+        kit_select_draw(k, cr, &t->e, x, cy, max_w, px, c);
+        w = kit_label_width(k, cr, t->e.text, false, px);
+    } else {
+        w = kit_label(k, cr, x, cy, max_w, s, false, px, c);
+    }
+    t->x = x;
+    t->y = cy - h / 2;
+    t->w = w < max_w ? w : max_w;
+    t->h = h;
+    t->px = px;
+    return w;
+}
+
+/* X11 keysyms, as numbers (as textedit.c does: no xkbcommon here). Shift_L to Hyper_R are the modifiers. */
+enum { KS_Insert = 0xff63, KS_Shift_L = 0xffe1, KS_Hyper_R = 0xffee };
+
+bool kit_text_key(Kit *k, uint32_t keysym, unsigned held) {
+    if (!sel_any(k)) return false;
+    bool ctrl = held & FIELD_CTRL;
+    if (ctrl && (keysym == 'c' || keysym == 'C' || keysym == KS_Insert)) {
+        for (int i = 0; i < KIT_SELS; i++) {
+            if (!textedit_has_selection(&k->sel[i].e)) continue;
+            char buf[TEXTEDIT_MAX];
+            textedit_selected(&k->sel[i].e, buf, WIN_COPY_MAX < sizeof(buf) ? WIN_COPY_MAX : sizeof(buf));
+            win_copy(k->win, buf);
+            return true;
+        }
+    }
+    if (keysym >= KS_Shift_L && keysym <= KS_Hyper_R) return false;   /* a modifier on its own: Ctrl is pressed before C */
+    sel_forget(k, -1);
+    k->dirty = true;
+    return false;
+}
+
+bool kit_text_pointer(Kit *k, double x, double y, int button) {
+    for (int i = 0; i < k->nsel; i++) {
+        KitSel *t = &k->sel[i];
+        bool inside = x >= t->x && x <= t->x + t->w && y >= t->y && y <= t->y + t->h;
+        if (button == 0 && inside && !t->e.dragging) win_set_cursor(k->win, WIN_CURSOR_TEXT);
+        if (button == 1 && !inside) continue;
+        if (button == 1) sel_forget(k, i);
+        if (kit_select_pointer(k, &t->e, t->x, t->w < 1 ? 1 : t->w, t->px, x, button)) {
+            k->dirty = true;
+            return true;
+        }
+    }
+    if (button == 1 && sel_any(k)) { sel_forget(k, -1); k->dirty = true; }
+    return false;
+}
+
+void kit_edit_draw(Kit *k, cairo_t *cr, TextEdit *e, double x, double cy, double w, double px, PacColor color, bool caret) {
+    double s = k->ts, h = px * s * 1.45;
+    kit_set_font(k, cr, false, px);
+    int dir;
+    double cx = pac_font_caret(cr, e->text, e->cursor, &dir), total = pac_font_width(cr, e->text), room = 3 * s;
+    /* Scrolled just enough to see the caret, and no further than the end of the text. */
+    if (cx - e->scroll > w - room) e->scroll = cx - w + room;
+    if (cx - e->scroll < 0) e->scroll = cx;
+    if (total - e->scroll < w - room) e->scroll = total - w + room;
+    if (e->scroll < 0 || total + room <= w) e->scroll = 0;
+    double x0 = x - e->scroll;
+    cairo_save(cr);
+    cairo_rectangle(cr, x - room, cy - h, w + 2 * room, 2 * h);
+    cairo_clip(cr);
+    if (textedit_has_selection(e)) {
+        size_t from, to;
+        textedit_range(e, &from, &to);
+        double a = pac_font_caret(cr, e->text, from, &dir), b = pac_font_caret(cr, e->text, to, &dir);
+        if (b < a) { double t = a; a = b; b = t; }
+        kit_color(cr, k->c.accent, 0.4);
+        cairo_rectangle(cr, x0 + a, cy - h / 2, b - a, h);
+        cairo_fill(cr);
+    }
+    kit_color(cr, color, 1);
+    cairo_move_to(cr, x0, cy + px * s * 0.36);
+    pac_font_text(cr, e->text, true);
+    cairo_new_path(cr);
+    if (caret) {
+        kit_color(cr, k->c.accent, 1);
+        cairo_rectangle(cr, x0 + cx - s, cy - h / 2, 2 * s, h);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+}
+
+bool kit_edit_pointer(Kit *k, TextEdit *e, double x, double w, double px, double pointer_x, int button) {
+    (void)w;
+    if (button == 3) {
+        bool was = e->dragging;
+        e->dragging = false;
+        return was;
+    }
+    if (button == 0 && !e->dragging) return false;
+    if (button != 0 && button != 1) return false;
+    cairo_surface_t *probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);   /* only to measure with: the pointer has no drawing of its own */
+    cairo_t *cr = cairo_create(probe);
+    kit_set_font(k, cr, false, px);
+    size_t at = pac_font_nearest(cr, e->text, pointer_x - (x - e->scroll));   /* where a click lands */
+    cairo_destroy(cr);
+    cairo_surface_destroy(probe);
+    if (button == 1) {
+        textedit_click(e, at, pointer_x, kit_now_ms(), (k->win && (win_held(k->win) & FIELD_SHIFT)));
+        e->dragging = true;
+    } else {
+        textedit_set_cursor(e, at, true);   /* the pointer is held: the selection grows from where it began */
+    }
+    k->dirty = true;
+    return true;
 }

@@ -36,7 +36,8 @@ typedef struct {
     void (*pointer)(void *data, double x, double y, int button);
     /* The wheel: pixels, positive down. */
     void (*scroll)(void *data, double dy);
-    /* The size or the scale changed, or the window has just appeared: draw again. */
+    /* The size or the scale changed, or the window has just appeared: draw again. It can also be called before the compositor has given the
+     * window its size: draw only when win_ready. */
     void (*redraw)(void *data);
     /* Asked once, before the window is made: how much the design size (win_create's width and height) is multiplied
      * by. The three lengths are of the screen the window will most likely be on: logical pixels per millimetre,
@@ -47,17 +48,31 @@ typedef struct {
     void (*tablet)(void *data, const WinTablet *pen);
     /* Files dragged over the window, from this one or another program (NULL: not wanted). Returns, for DROP_OVER, whether x, y takes them. */
     bool (*drop)(void *data, DropState state, double x, double y, const char *paths, bool move);
+    /* The pointer left the window (NULL: not wanted). */
+    void (*pointer_leave)(void *data);
 } WinHandlers;
 
 typedef struct Win Win;
 
 /* The shape of the pointer over the window: the compositor draws it (cursor-shape-v1; unchanged without it). */
-typedef enum { WIN_CURSOR_DEFAULT, WIN_CURSOR_POINTER, WIN_CURSOR_TEXT, WIN_CURSOR_GRAB, WIN_CURSOR_GRABBING } WinCursor;
+typedef enum { WIN_CURSOR_DEFAULT, WIN_CURSOR_POINTER, WIN_CURSOR_TEXT, WIN_CURSOR_GRAB, WIN_CURSOR_GRABBING, WIN_CURSOR_CROSSHAIR } WinCursor;
 void win_set_cursor(Win *w, WinCursor cursor);
 
 /* width and height are the design size, which handlers->scale multiplies. A height of 0 is as tall as the screen. */
 /* True for a normal window (the compositor draws its frame; it needs no close button or round corners of its own). */
 bool win_toplevel(const Win *w);
+
+/* A layer surface above everything, on the output called `output` (as win_output_name says; NULL, or one that is not there: where the
+ * compositor chooses). fill: it covers the whole output (width and height
+ * are then ignored: the compositor gives them), else it is placed by anchor and margin as win_create's. keyboard: it takes the keyboard. */
+typedef struct {
+    const char *output;
+    bool fill;
+    bool keyboard;
+} WinOverlay;
+Win *win_create_overlay(int width, int height, Anchor anchor, int margin, const WinOverlay *overlay, const WinHandlers *handlers, void *data);
+/* false: the pointer goes through the window to what is under it (and it takes no click). */
+void win_set_input(Win *w, bool takes_input);
 Win *win_create(int width, int height, Anchor anchor, int margin, bool toplevel, const WinHandlers *handlers, void *data);
 void win_destroy(Win *w);
 
@@ -86,6 +101,9 @@ bool win_copy(Win *w, const char *text);
 bool win_copy_files(Win *w, const char *const *paths, size_t n, bool cut);
 /* Takes away what win_copy_files put there, if it is still there (after a cut was pasted). */
 void win_clear_clipboard(Win *w);
+/* What win_copy_files put there, while it is still the clipboard (else NULL): the absolute paths, "\n" after each, and whether they were cut. Cheap (no asking):
+ * a window may use it for every frame, to show what is cut. Good until the next call that changes the clipboard. */
+const char *win_clipboard_ours(const Win *w, bool *cut);
 /* Is there something to paste: files that we copied, or that another program did? */
 bool win_clipboard_has_files(const Win *w);
 /* The files on the clipboard: absolute paths, "\n" after each, in a block the caller frees; *cut says the owner meant them to be moved. NULL

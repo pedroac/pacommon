@@ -24,6 +24,10 @@ bool paths_state(char *out, size_t size);
  * the folder is not known or does not exist. */
 bool paths_user_dir(const char *key, char *out, size_t size);
 
+/* The person's own folder for data, $XDG_DATA_HOME or ~/.local/share (the first of paths_data), and for what can be made again, $XDG_CACHE_HOME or
+ * ~/.cache. False if there is none. */
+bool paths_data_home(char *out, size_t size);
+bool paths_cache(char *out, size_t size);
 /* $XDG_CONFIG_HOME or ~/.config, the person's settings. False if there is none. */
 bool paths_config(char *out, size_t size);
 
