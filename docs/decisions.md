@@ -745,3 +745,10 @@ Open, found against the new principles and not changed:
 - **Left as it is:** the decoder of `textlayout.c`, which is lenient on purpose (U+FFFD and go on) and would have to link `utf8.c`; `pac_config_path`, which would have to link `paths.c` and take its shorter limit; the memory file that `win_begin` makes for each frame (nothing measured says it matters); `cmdjob`'s static environment (not for two threads, said in the header).
 - **Checked:** `make test` and `make sanitize`, with `tests/picture_test.c` new. Every tool beside pacommon that has a Makefile, built and tested in copies. In a headless sway with a virtual keyboard (layouts `us,ru`): copy and paste within the window and with `wl-copy` and `wl-paste`, a reader that was already gone, Ctrl+C and Ctrl+V on the Russian layout, files on the clipboard. **Not checked:** the mouse, drag and drop, a layer surface, the `WIN_SIZE_MAX` limit (sway did not send such a size), other compositors and distributions.
 - **When:** 2026-12-02
+
+## 2026-12-09: `kit_para`, sentences that wrap
+
+- **Decided:** `gui_para.h` has `kit_para` (and `kit_para_extra`, which only measures): `kit_label` on as many lines as the width needs, cut with `pac_font_cut`, up to 8. It returns the height added after the first line, so that a text that fits stays where it was.
+- **Why:** `kit_label` draws one line and ends what does not fit with "…", which cut explanations in paccontrol's windows (the author saw it in pacmemory). Names, paths and table cells stay on one line with `kit_label`: a column must stay aligned.
+- **Left as it is:** pacauth, pacweb and pacperms keep their own wrapping, which centres or lays out their text in their own way.
+- **When:** 2026-12-09
