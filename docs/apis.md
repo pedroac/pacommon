@@ -18,10 +18,10 @@ releases, so code that builds against 0.20 may not build against 0.21.
 | | |
 | --- | --- |
 | Used by | pacland (the compositor) |
-| Tested | wlroots 0.20.2 (Arch package `wlroots0.20`) |
-| Where the version is set | `WLROOTS ?= wlroots-0.20` in pacland's `Makefile`: the one place that names it |
+| Tested | wlroots 0.21.0-dev as built from pacwl (a fork of wlroots), installed in `/usr/local` (2026-12-05) |
+| Where the version is set | `WLROOTS ?= wlroots-0.21` in pacland's `Makefile`: the one place that names it |
 | Source and releases | https://gitlab.freedesktop.org/wlroots/wlroots and `/-/releases` (the release notes list every breaking change) |
-| Headers (the real reference) | https://gitlab.freedesktop.org/wlroots/wlroots/-/tree/master/include/wlr, or `/usr/include/wlroots-0.20/wlr/` for the installed version |
+| Headers (the real reference) | https://gitlab.freedesktop.org/wlroots/wlroots/-/tree/master/include/wlr, or `/usr/local/include/wlroots-0.21/wlr/` for the installed version |
 | Protocols it adds | https://gitlab.freedesktop.org/wlroots/wlr-protocols (`wlr-layer-shell`, `wlr-output-management`, ...) |
 
 To move to a release: change `WLROOTS`, read that release's notes, build, fix what no longer
@@ -103,7 +103,7 @@ one is a missing feature, said once.
 | `makoctl`, `dunstctl` | pacpeek | counting notifications | https://gitlab.freedesktop.org/emersion/mako |
 | `wf-recorder` (0.6) | pacrec | recording the screen, or a part of it, into a file (wlr-screencopy), stopped with SIGINT | `wf-recorder --help`, https://github.com/ammen99/wf-recorder |
 | `ffmpeg` (9.1) | pacrec | listening to PipeWire/PulseAudio (`-f pulse -i @DEFAULT_MONITOR@`, `@DEFAULT_SOURCE@`, `amix`) and putting the picture and the sound together | https://ffmpeg.org/ffmpeg.html |
-| `parec` | paconf, pacrec | the level of a sound: raw samples of a source (`--device=@DEFAULT_MONITOR@`) | https://www.freedesktop.org/wiki/Software/PulseAudio/ |
+| `parec` | paccontrol, pacrec | the level of a sound: raw samples of a source (`--device=@DEFAULT_MONITOR@`) | https://www.freedesktop.org/wiki/Software/PulseAudio/ |
 
 ## Protocols pacrec uses besides the ones above
 

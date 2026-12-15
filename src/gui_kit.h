@@ -13,7 +13,7 @@
 #include <string.h>
 #include <xkbcommon/xkbcommon.h>
 
-/* What the windows of paconf have in common: the colors, the text, the buttons, the places that can be
+/* What the windows of paccontrol have in common: the colors, the text, the buttons, the places that can be
  * clicked or reached with the keyboard, and speech. A window keeps its own state and its own meaning for the
  * kinds of place (an int, 0 for none). */
 

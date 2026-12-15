@@ -6,7 +6,7 @@
 #include <sys/types.h>
 
 /* A command run without a shell, in the C locale, whose output is collected without ever blocking: the shared
- * way paconf talks to the programs it delegates to (nmcli, pactl). */
+ * way paccontrol talks to the programs it delegates to (nmcli, pactl). */
 
 typedef struct {
     pid_t pid;

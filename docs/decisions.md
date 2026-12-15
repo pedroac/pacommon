@@ -745,3 +745,24 @@ Open, found against the new principles and not changed:
 - **Left as it is:** the decoder of `textlayout.c`, which is lenient on purpose (U+FFFD and go on) and would have to link `utf8.c`; `pac_config_path`, which would have to link `paths.c` and take its shorter limit; the memory file that `win_begin` makes for each frame (nothing measured says it matters); `cmdjob`'s static environment (not for two threads, said in the header).
 - **Checked:** `make test` and `make sanitize`, with `tests/picture_test.c` new. Every tool beside pacommon that has a Makefile, built and tested in copies. In a headless sway with a virtual keyboard (layouts `us,ru`): copy and paste within the window and with `wl-copy` and `wl-paste`, a reader that was already gone, Ctrl+C and Ctrl+V on the Russian layout, files on the clipboard. **Not checked:** the mouse, drag and drop, a layer surface, the `WIN_SIZE_MAX` limit (sway did not send such a size), other compositors and distributions.
 - **When:** 2026-12-02
+
+## 2026-12-09: `kit_para`, sentences that wrap
+
+- **Decided:** `gui_para.h` has `kit_para` (and `kit_para_extra`, which only measures): `kit_label` on as many lines as the width needs, cut with `pac_font_cut`, up to 8. It returns the height added after the first line, so that a text that fits stays where it was.
+- **Why:** `kit_label` draws one line and ends what does not fit with "…", which cut explanations in paccontrol's windows (the author saw it in pacmemory). Names, paths and table cells stay on one line with `kit_label`: a column must stay aligned.
+- **Left as it is:** pacauth, pacweb and pacperms keep their own wrapping, which centres or lays out their text in their own way.
+- **When:** 2026-12-09
+
+## 2026-12-09: colour emoji in `textdraw.c`
+
+- **Decided:** a code point that is an emoji (`is_emoji`: the pictographs of the planes above U+1F000 and the characters of the first planes that are emoji by default, such as the coffee cup and the star) is drawn with `NotoColorEmoji.ttf` if it is installed and has it, before the monochrome symbol fonts of the table; the check mark, the arrows and the suits stay text. `pac_font_load` gives a colour font `FT_LOAD_COLOR` so that Cairo draws its bitmaps, and `draw_glyphs` draws a colour glyph with `cairo_show_glyphs` even when `pac_font_set_paths(true)` (a picture has no outline). The font is looked for the first time an emoji is drawn, and a miss is remembered: without the font nothing changes, and the old fallback (DejaVu, Noto Sans Symbols) draws what it can.
+- **Why:** pacyt showed every emoji of a YouTube title and comment as a box or in one colour. `textlayout.c` already kept joiners, skin tones and tags in the face of the character before them, so a sequence (a family, a flag) stays in one run and HarfBuzz uses the font's ligature; nothing was needed there.
+- **Not done:** variation selectors do not ask for the picture of a text-default character (U+2764 followed by U+FE0F is drawn from the font of the text); the COLRv1 build of Noto Color Emoji (Cairo 1.18 does not draw it: the bitmap build is the one meant, which is what the Arch package ships); emoji in `NO_I18N` builds are drawn one by one, without ligatures.
+- **Also needed:** Noto Color Emoji has only bitmaps, so FreeType says its `units_per_EM` is 0 and `textlayout.c` refused it (width 0, nothing drawn). `shaper_for` now takes the unit from the font's own `head` table through HarfBuzz, and the `NO_I18N` layout reads the advance of the font's one bitmap size.
+- **Checked:** `tests/textdraw_test.c` `test_emoji` (colour in the pixels, also with paths on, the cup, the check mark staying without colour, a sequence and a flag narrower than their parts; it skips without the font), in the shaped and the `NO_I18N` builds. `make test` and `make sanitize` pass with no failures. In a headless sway, pacyt-find's titles and pacyt-watch's comments show their emoji in colour. **Not checked:** other compositors, other colour fonts (Twemoji, the COLRv1 build), a keycap or tag sequence.
+- **When:** 2026-12-09
+
+## 2026-12-09: a window can be embedded in another program
+
+`win_create_embedded(fd)` (with `win_embed_arg`) makes a Win that draws into a memfd and sends it over the socket the host gave (`--embed=FD`), and takes
+size, input and visibility from it (`embed_proto.h`). Used by pacyt inside pacweb. The descriptor must be a socket, or the loop would spin on it.

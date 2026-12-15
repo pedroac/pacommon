@@ -17,7 +17,7 @@ static inline void icon_round_rect(cairo_t *cr, double x, double y, double w, do
     cairo_close_path(cr);
 }
 
-/* The pictures of the windows of paconf: size is the width of the box, r half of it, around (cx, cy). */
+/* The pictures of the windows of paccontrol: size is the width of the box, r half of it, around (cx, cy). */
 void icon_speaker(cairo_t *cr, double cx, double cy, double size, bool off, PacColor c);
 /* The speaker with its waves by how loud: level 0 is muted (crossed), 1 low (no wave), 2 medium (one wave), 3 high (two). */
 void icon_volume(cairo_t *cr, double cx, double cy, double size, int level, PacColor c);

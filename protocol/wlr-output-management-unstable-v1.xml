@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The wlr-output-management-unstable-v1 protocol (version 2: what a settings window needs: the heads, their modes, position,
-     transform and scale, and one configuration applied at once). Written for paconf from the messages of the published protocol, in the
+     transform and scale, and one configuration applied at once). Written for paccontrol from the messages of the published protocol, in the
      same order and with the same arguments, which is all the wire format depends on; the texts are shortened. The protocol is by the
      wlroots authors, MIT license. -->
 <protocol name="wlr_output_management_unstable_v1">

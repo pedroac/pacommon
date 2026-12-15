@@ -84,7 +84,7 @@ not something to fix silently, because a color change is seen by every person wh
 
 | Tool | Difference | Why it may be intentional |
 | --- | --- | --- |
-| pacauth, paconf, pacmenu, pacreact, pacterm | Background `0.045, 0.045, 0.06`, a darker one than the palette's `0.075, 0.075, 0.090`; text 1.0 and soft 0.78, 0.79, 0.83 | A window over the desktop (overlay, translucent) rather than a full screen. Needs a decision: make it `PAC_PALETTE_*.overlay`, or use the palette's |
+| pacauth, paccontrol, pacmenu, pacreact, pacterm | Background `0.045, 0.045, 0.06`, a darker one than the palette's `0.075, 0.075, 0.090`; text 1.0 and soft 0.78, 0.79, 0.83 | A window over the desktop (overlay, translucent) rather than a full screen. Needs a decision: make it `PAC_PALETTE_*.overlay`, or use the palette's |
 | pacbar | Text 0.90, 0.90, 0.93; an alert is `0.93, 0.27, 0.27` (the palette's `error` is `0.87, 0.47, 0.44`); does not use `PacPalette` | A bar is small and sits on any wallpaper |
 | pacpeek | Own clock, date and level colors (`render.c`) that match the palette's `text`, `label`, `warn`, `error` by value, not by name | Not used `PacPalette` yet |
 | pacreact | Own `Palette` in `paint.c` (soft, faint, dim, accents) with the palette's `warn` and `error` values | Same |

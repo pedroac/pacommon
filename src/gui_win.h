@@ -9,7 +9,7 @@
 /* The name of the program, set by the program itself: the title and id of its windows, its memory file and its speech. */
 extern const char *const app_name;
 
-/* The window: for paconf one wlr-layer-shell surface in the TOP layer (above the other windows, but it does not take
+/* The window: for paccontrol one wlr-layer-shell surface in the TOP layer (above the other windows, but it does not take
  * the keyboard away from them: the focus is only given when it is clicked, so that a person can copy a
  * password from another window and paste it in). Drawn with Cairo into shared memory. */
 
@@ -74,6 +74,21 @@ Win *win_create_overlay(int width, int height, Anchor anchor, int margin, const 
 /* false: the pointer goes through the window to what is under it (and it takes no click). */
 void win_set_input(Win *w, bool takes_input);
 Win *win_create(int width, int height, Anchor anchor, int margin, bool toplevel, const WinHandlers *handlers, void *data);
+
+/* ---- inside another program ---- */
+
+/* A window that is not on the screen but in a place of a host's (a tab of pacweb): the same handlers, the same win_begin and win_end, no Wayland connection.
+ * `fd` is the socket the host started the program with (`--embed=FD`, win_embed_arg; embed_proto.h says what is on it). The size is the host's:
+ * win_ready is false until it has said it, and while the program is not shown. Handlers.scale is called once, as for any window, with no screen. */
+Win *win_create_embedded(int fd, const WinHandlers *handlers, void *data);
+/* Looks for `--embed=FD` in the arguments, takes it out of them (argc and argv change) and returns FD, or -1 if there is none or it is not a descriptor. */
+int win_embed_arg(int *argc, char **argv);
+bool win_embedded(const Win *w);
+/* Said to whoever shows the window: its title, and the address of what it shows (for an address bar). Nothing without a host, but the title of a window. */
+void win_set_title(Win *w, const char *title);
+void win_set_address(Win *w, const char *address);
+/* An address the person chose, for the host to show where it wants. False when there is no host: the program does what it does alone. */
+bool win_open_address(Win *w, const char *address);
 void win_destroy(Win *w);
 
 /* The loop: win_prepare before waiting on win_fd (false: the connection is gone), win_read after

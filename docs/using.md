@@ -191,7 +191,8 @@ font of each letter and draws them, the same way in every tool.
    `PAC_FONTS_BOLD` are the names the tools prefer: Atkinson Hyperlegible first, made for readability,
    then Noto Sans, DejaVu Sans and Liberation Sans. **Install `ttf-atkinson-hyperlegible`** (Arch; other
    distributions call it `fonts-atkinson-hyperlegible` or `atkinson-hyperlegible-fonts`) for it; without it
-   the next one is used.
+   the next one is used. Emoji are drawn in colour if `noto-fonts-emoji` (Arch; `fonts-noto-color-emoji` on
+   Debian) is installed, else in the monochrome symbol fonts if there are any, else as a box.
 2. `pac_font_set_language("ar")` for the shaping, the direction of a line with no letter that says it,
    and which of the Chinese, Japanese and Korean faces draws the ideographs.
 3. `pac_font_width`, `pac_font_show` (or `pac_font_text(cr, s, draw)`) measure and draw one line from the
@@ -361,7 +362,7 @@ pacimage_free(&img);
 - The orientation is applied: EXIF for JPEG, the codestream's for JPEG XL, `irot` and `imir` for AVIF. Colors are taken as sRGB (no profile).
   An animation gives its first frame. An AVIF's clean aperture (`clap` crop) is not applied.
 - Refused (`false`, the struct untouched): not a regular file, over `PACIMAGE_FILE_MAX` (128 MiB), over `IMG_PIXELS_MAX` pixels, or damaged.
-- `gui_img` (cairo surfaces of PNG, JPEG, WebP; can decode smaller) stays for paconf's pictures; this is for a tool that shows a picture whole.
+- `gui_img` (cairo surfaces of PNG, JPEG, WebP; can decode smaller) stays for paccontrol's pictures; this is for a tool that shows a picture whole.
 
 ## Files: the clipboard and drag and drop (gui_win)
 
