@@ -73,8 +73,8 @@ What the table says:
    (455 + 981): the difference is an overlay layer with a dimmed screen (`win_set_scrim`), which `gui_win` lacks,
    and a few new features of `gui_*`. Add an overlay/scrim mode to `gui_win`, then delete the fork. Not done: it is
    the polkit prompt, and its window needs a hands-on check on a real session.
-4. **`avatar.c`** exists four times (pacauth 181 lines, pacbar 175, pacgreet 196, paconf 323; 241 changed lines between
-   the first two): load an AccountsService picture. Merge into `avatar.[ch]` in pacommon with paconf's as the base.
+4. **`avatar.c`** exists four times (pacauth 181 lines, pacbar 175, pacgreet 196, paccontrol 323; 241 changed lines between
+   the first two): load an AccountsService picture. Merge into `avatar.[ch]` in pacommon with paccontrol's as the base.
 5. **The color decisions in [style.md](style.md)**: two background tones, pacbar's and pacpeek's and pacreact's own
    colors, `theme`.
 6. **The icon theme lookup** is written four times: `icon_theme.c` (pacmenu, pacout), `theme_icon.c` (pacbar),
@@ -93,7 +93,7 @@ What the table says:
 | pacreactd and pacreact, pacbar | A line protocol over a socket in `$XDG_RUNTIME_DIR`, parsed with pacommon's `daemon_value` | Good: one parser; the protocol is in `pacreactd/docs/protocol.md` |
 | pacland and pacbar, pacout | `pac-window-workspaces`, `pac-drop-zones`, `wlr-foreign-toplevel` (Wayland) | Fixed today: one XML each, in `pacommon/protocol/` |
 | pacland status | `$XDG_RUNTIME_DIR/pacland-SOCKET.state`, key=value lines | No other tool reads it (searched); they get windows from the Wayland protocols above |
-| paconf and pacpaper | pacpaperconf is a window built on `gui_*` | Fixed today: no more source dependency on paconf |
-| paconf and pacmenu | pacmenu's Settings category starts paconf's single-setting programs (pacmouse, pactablet, ...) | Works; they are built from paconf's one source tree |
+| paccontrol and pacpaper | pacpaperconf is a window built on `gui_*` | Fixed today: no more source dependency on paccontrol |
+| paccontrol and pacmenu | pacmenu's Settings category starts paccontrol's single-setting programs (pacmouse, pactablet, ...) | Works; they are built from paccontrol's one source tree |
 | pacgreet and paclock | The same palette, fonts, layouts, `field`, announcer | Good: shared code; their own `announce.c` and `display.c` are separate (see 7) |
 | Every tool and `pac.conf` | `config_file.c` | Good, except the gaps in the settings table |

@@ -24,7 +24,7 @@ Not a library to install: each tool's `Makefile` compiles the files it needs fro
 | `src/palette.[ch]` | The colors every tool shares (normal and high contrast), with the checks of principle 33 | pacgreet, paclock |
 | `src/layout.[ch]`, `src/layout_detect.[ch]` | Keyboard layouts: the list xkeyboard-config has, `us(intl)` specs, the picker that searches and steps through them; and the layout the system says it has (`layout_detect`, for a greeter) | pacgreet, paclock |
 | `src/layout_text.[ch]` | The words of the layout picker, shown and said ("Type to search", "No keyboard matches", "Portuguese keyboard") | pacgreet, paclock |
-| `src/gui_kit.[ch]`, `gui_win.[ch]`, `gui_icons.[ch]`, `gui_img.[ch]` | The GUI layer: colors, text, buttons and clickable places, speech (`kit`); the Wayland window, pointer, keyboard, cursor, and files on the clipboard and in drag and drop (`win`); drawn icons; PNG, JPEG and WebP pictures (an animated WebP: its first frame). A tool that opens no window links none of it. The tool defines `app_name` and generates the protocol headers `gui_win.c` includes | paconf, pacfiles, pacrec |
+| `src/gui_kit.[ch]`, `gui_win.[ch]`, `gui_icons.[ch]`, `gui_img.[ch]` | The GUI layer: colors, text, buttons and clickable places, speech (`kit`); the Wayland window, pointer, keyboard, cursor, and files on the clipboard and in drag and drop (`win`); drawn icons; PNG, JPEG and WebP pictures (an animated WebP: its first frame). A tool that opens no window links none of it. The tool defines `app_name` and generates the protocol headers `gui_win.c` includes | paccontrol, pacfiles, pacrec |
 | `src/pacimage.[ch]` | A picture file (PNG, JPEG, WebP, JPEG XL, AVIF) as plain premultiplied ARGB32 pixels: the same memory is a `WL_SHM_FORMAT_ARGB8888` buffer, a Cairo `ARGB32` surface and a Pixman `a8r8g8b8` image. No Cairo or Wayland in it | pacimg |
 | `src/textdraw.[ch]` | Draws and measures text with Cairo right in every script: finds the font of each letter (the main one, else the one of its script) and draws what `textlayout` shapes; fits a line with an ellipsis, cuts one to wrap it | pacgreet, paclock, pacmenu |
 | `src/utf8.[ch]` | Decodes one strictly valid UTF-8 sequence | pacpeek, pacreact |
@@ -33,7 +33,7 @@ Not a library to install: each tool's `Makefile` compiles the files it needs fro
 | `src/icon_theme.[ch]` | Freedesktop icons by name from the installed themes (PNG with Cairo, SVG by `rsvg-convert`; also the `pixmaps` folders of the data folders) | pacmenu, pacout |
 | `src/paths.[ch]` | XDG data, config and state folders, the user folders, `$HOME`, as absolute paths only | pacmenu, pacout |
 | `src/loop.[ch]` | An epoll loop: sources register their fds and sleep until one fires | pacreact, pacreactd |
-| `src/cmdjob.[ch]` | Runs a command without a shell, in the C locale, and collects its output without blocking | paconf, pacpaper |
+| `src/cmdjob.[ch]` | Runs a command without a shell, in the C locale, and collects its output without blocking | paccontrol, pacpaper |
 | `protocol/*.xml` | The Wayland protocol files every tool generates its code from (layer-shell, foreign-toplevel, the pac ones) | all that open a window |
 | `src/atomic_file.[ch]` | Writes a file so that a crash never leaves half of it (`atomic_write`) | pacgreet, pacmenu |
 

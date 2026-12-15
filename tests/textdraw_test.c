@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #include "textdraw.h"
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -135,6 +136,72 @@ static void test_scripts(cairo_font_face_t *latin) {
     /* Latin and Arabic on one line: the sum, within what shaping does at the join. */
     double mixed = pac_font_width(c.cr, "ab \xD9\x85\xD8\xB1\xD8\xAD");
     CHECK(mixed > pac_font_width(c.cr, "ab") && mixed > pac_font_width(c.cr, "\xD9\x85\xD8\xB1\xD8\xAD"));
+    done(c);
+}
+
+/* Whether the image has a pixel with colour in it (not grey): what a colour emoji has and a text glyph drawn in white does not. */
+static bool has_colour(cairo_surface_t *s) {
+    cairo_surface_flush(s);
+    int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s), stride = cairo_image_surface_get_stride(s);
+    const unsigned char *data = cairo_image_surface_get_data(s);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const unsigned char *p = data + y * stride + x * 4;   /* BGRA, premultiplied */
+            if (p[3] > 200 && (p[2] > p[0] + 40 || p[0] > p[2] + 40)) return true;
+        }
+    return false;
+}
+
+static void test_emoji(cairo_font_face_t *latin) {
+    cairo_font_face_t *emoji = pac_font_lazy("NotoColorEmoji.ttf", 0);
+    if (!emoji) {
+        skipped++;
+        fprintf(stderr, "skipped: no Noto Color Emoji (noto-fonts-emoji)\n");
+        return;
+    }
+    CHECK(FT_HAS_COLOR(pac_font_ft(emoji)));
+    const char *face_text = "\xF0\x9F\x98\x80";             /* U+1F600 grinning face */
+    const char *cup = "\xE2\x98\x95";                       /* U+2615 hot beverage: an emoji by default, in the first plane */
+    const char *check = "\xE2\x9C\x93";                     /* U+2713 check mark: text, stays in the font of the text */
+    for (int paths = 0; paths < 2; paths++) {                /* a colour glyph is a picture: also when text is asked for as paths */
+        pac_font_set_paths(paths);
+        Canvas c = canvas(latin, 40);
+        double w = pac_font_width(c.cr, face_text);
+        CHECK(w > 20 && w < 80);
+        cairo_move_to(c.cr, 10, 80);
+        pac_font_show(c.cr, face_text);
+        int left, right;
+        CHECK(inked(c.s, &left, &right) > 200);
+        CHECK(has_colour(c.s));
+        CHECK(left >= 8 && right <= (int)(10 + w + 2));
+        done(c);
+    }
+    pac_font_set_paths(false);
+
+    Canvas c = canvas(latin, 40);
+    cairo_move_to(c.cr, 10, 80);
+    pac_font_show(c.cr, cup);
+    CHECK(has_colour(c.s));
+    done(c);
+    c = canvas(latin, 40);
+    cairo_move_to(c.cr, 10, 80);
+    pac_font_show(c.cr, check);                              /* white text: no colour in it, whichever font has it */
+    CHECK(!has_colour(c.s));
+    done(c);
+
+    /* Text around it is drawn in its own font, and the line is the sum. */
+    c = canvas(latin, 40);
+    double mixed = pac_font_width(c.cr, "ab \xF0\x9F\x98\x80 cd");
+    CHECK(mixed > pac_font_width(c.cr, "ab  cd") + pac_font_width(c.cr, face_text) * 0.9);
+#ifndef NO_I18N
+    /* A woman, a joiner and a girl are one picture (the font has the ligature), not two: narrower than the two apart. */
+    double seq = pac_font_width(c.cr, "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7");
+    double apart = pac_font_width(c.cr, "\xF0\x9F\x91\xA9\xF0\x9F\x91\xA7");
+    CHECK(seq > 0 && seq < apart * 0.8);
+    /* and a flag: two regional indicators, U and N */
+    double flag = pac_font_width(c.cr, "\xF0\x9F\x87\xBA\xF0\x9F\x87\xB3");
+    CHECK(flag > 0 && flag < apart * 0.8);
+#endif
     done(c);
 }
 
@@ -360,6 +427,7 @@ int main(void) {
         test_measure_and_draw(latin);
         test_paths(latin);
         test_scripts(latin);
+        test_emoji(latin);
         test_fit_and_cut(latin);
         test_caret(latin);
         test_bisected(latin);

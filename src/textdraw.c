@@ -41,7 +41,8 @@ cairo_font_face_t *pac_font_load(const char *path, const char *const *names, int
 
     FT_Face face;
     if (FT_New_Face(ft, path, index, &face) != 0) return NULL;
-    cairo_font_face_t *cface = cairo_ft_font_face_create_for_ft_face(face, 0);
+    /* A colour font (Noto Color Emoji) is drawn in its own colours: Cairo is told to load them. */
+    cairo_font_face_t *cface = cairo_ft_font_face_create_for_ft_face(face, FT_HAS_COLOR(face) ? FT_LOAD_COLOR : 0);
     cairo_font_face_set_user_data(cface, &ft_face_key, face, done_face);
     return cface;
 }
@@ -97,8 +98,12 @@ static const ScriptFont script_fonts[] = {
     { 0, 0x10FFFF, "NotoSansSymbols2-Regular.ttf", 0 },
 };
 
-/* One slot per entry of the table: it cannot hold more distinct files than that. */
-#define MAX_LOADED (sizeof(script_fonts) / sizeof(script_fonts[0]))
+/* The colour emoji font, tried before the table for what is an emoji (is_emoji): the one font in the table's company that is not
+ * found by a range of the table, so it has a slot of its own. Package: noto-fonts-emoji (Arch), fonts-noto-color-emoji (Debian). */
+#define EMOJI_FILE "NotoColorEmoji.ttf"
+
+/* One slot per entry of the table, and the emoji font: it cannot hold more distinct files than that. */
+#define MAX_LOADED (sizeof(script_fonts) / sizeof(script_fonts[0]) + 1)
 
 typedef struct {
     const char *file;
@@ -170,11 +175,36 @@ static int cjk_face_index(void) {
     return 0;
 }
 
+/* Whether a code point is drawn as a picture in colour when there is a font for it: the pictographs of the supplementary planes (including
+ * the regional indicators that make flags) and the characters of the first planes that are emoji by default (Emoji_Presentation=Yes of
+ * Unicode 16: the clock, the coffee cup, the star). The others of the first planes (the check mark, the arrows, the suits) stay text, in the
+ * font of the text, as a browser draws them unless a selector asks for the picture. */
+static bool is_emoji(uint32_t cp) {
+    static const uint16_t bmp[][2] = {
+        { 0x231A, 0x231B }, { 0x23E9, 0x23EC }, { 0x23F0, 0x23F0 }, { 0x23F3, 0x23F3 }, { 0x25FD, 0x25FE }, { 0x2614, 0x2615 },
+        { 0x2648, 0x2653 }, { 0x267F, 0x267F }, { 0x2693, 0x2693 }, { 0x26A1, 0x26A1 }, { 0x26AA, 0x26AB }, { 0x26BD, 0x26BE },
+        { 0x26C4, 0x26C5 }, { 0x26CE, 0x26CE }, { 0x26D4, 0x26D4 }, { 0x26EA, 0x26EA }, { 0x26F2, 0x26F3 }, { 0x26F5, 0x26F5 },
+        { 0x26FA, 0x26FA }, { 0x26FD, 0x26FD }, { 0x2705, 0x2705 }, { 0x270A, 0x270B }, { 0x2728, 0x2728 }, { 0x274C, 0x274C },
+        { 0x274E, 0x274E }, { 0x2753, 0x2755 }, { 0x2757, 0x2757 }, { 0x2795, 0x2797 }, { 0x27B0, 0x27B0 }, { 0x27BF, 0x27BF },
+        { 0x2B1B, 0x2B1C }, { 0x2B50, 0x2B50 }, { 0x2B55, 0x2B55 },
+    };
+    if (cp >= 0x1F000) return cp <= 0x1FAFF;
+    if (cp < 0x231A || cp > 0x2B55) return false;
+    for (size_t i = 0; i < sizeof(bmp) / sizeof(bmp[0]); i++)
+        if (cp >= bmp[i][0] && cp <= bmp[i][1]) return true;
+    return false;
+}
+
 /* The face to draw a code point with: the one being drawn with (data) if it has the letter, else the
  * one of its script (textlayout.h). NULL if nobody has it: it is drawn as that font's "missing" box. */
 static FT_Face pick_face(uint32_t cp, void *data) {
     FT_Face primary = pac_font_ft(data);
     if (primary && FT_Get_Char_Index(primary, cp)) return primary;
+
+    if (is_emoji(cp)) {   /* in colour if the colour font is installed; if not, on to the monochrome fonts of the table */
+        Loaded *l = font_lazy(EMOJI_FILE, 0);
+        if (l && FT_Get_Char_Index(l->ft, cp)) return l->ft;
+    }
 
     for (size_t i = 0; i < sizeof(script_fonts) / sizeof(script_fonts[0]); i++) {
         const ScriptFont *s = &script_fonts[i];
@@ -202,8 +232,9 @@ static PacTextOptions text_options(cairo_font_face_t *primary) {
 
 /* Cairo keeps a glyph cache for show_glyphs (about 260 kB of memory the first time); the outline of
  * a glyph, filled, does not use it. */
-static void draw_glyphs(cairo_t *cr, const cairo_glyph_t *glyphs, int count) {
-    if (!text_as_paths) {
+static void draw_glyphs(cairo_t *cr, const cairo_glyph_t *glyphs, int count, FT_Face face) {
+    /* A colour glyph is a picture, not an outline: it has no path to fill. */
+    if (!text_as_paths || (face && FT_HAS_COLOR(face))) {
         cairo_show_glyphs(cr, glyphs, count);
         return;
     }
@@ -249,7 +280,7 @@ double pac_font_text(cairo_t *cr, const char *s, bool draw) {
                         glyphs[end - start] = (cairo_glyph_t){ line.glyphs[end].glyph, x0 + line.glyphs[end].x * size,
                                                                y0 + line.glyphs[end].y * size };
                     cairo_set_font_face(cr, cairo_face_of(face, primary));
-                    draw_glyphs(cr, glyphs, (int)(end - start));
+                    draw_glyphs(cr, glyphs, (int)(end - start), face);
                     start = end;
                 }
                 cairo_set_font_face(cr, primary);

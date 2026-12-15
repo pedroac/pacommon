@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "gui_win.h"
+#include "embed_proto.h"
 #include "tunables.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -19,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -91,11 +94,20 @@ struct Win {
     double px, py;         /* the pointer */
     uint32_t last_key, last_mods;   /* the key that was sent last, and the modifiers then */
 
+    /* Inside another program (win_create_embedded): the socket to it, and what it last said. No Wayland connection then. */
+    bool embedded, visible, embed_fullscreen;
+    int embed_fd;
+    unsigned embed_held;
+    char embed_clip[EMBED_TEXT_MAX];
+
     int repeat_rate, repeat_delay;
     uint32_t repeat_key;
     long long repeat_due;  /* ms, REPEAT_NONE for none */
     long long repeat_every;
 };
+
+static bool embed_send(Win *w, const EmbedMsg *m, int fd);
+static void embed_say(Win *w, EmbedType type, const char *text);
 
 static long long now_ms(void) {
     struct timespec ts;
@@ -228,6 +240,7 @@ static unsigned held_mods(const Win *w) {
 
 /* The modifiers held now, with Shift too (FIELD_SHIFT): for a pointer click that means something else with Ctrl or Shift. */
 unsigned win_held(const Win *w) {
+    if (w->embedded) return w->embed_held;
     if (!w->xkb_state) return 0;
     unsigned held = held_mods(w);
     if (xkb_state_mod_name_is_active(w->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) held |= FIELD_SHIFT;
@@ -370,6 +383,12 @@ static void apply_cursor(Win *w) {
 void win_set_cursor(Win *w, WinCursor cursor) {
     if (cursor == w->cursor) return;
     w->cursor = cursor;
+    if (w->embedded) {
+        static const char *const names[] = { [WIN_CURSOR_DEFAULT] = "default", [WIN_CURSOR_POINTER] = "pointer", [WIN_CURSOR_TEXT] = "text",
+                                             [WIN_CURSOR_GRAB] = "grab", [WIN_CURSOR_GRABBING] = "grabbing", [WIN_CURSOR_CROSSHAIR] = "crosshair" };
+        embed_say(w, EM_CURSOR, (unsigned)cursor < sizeof names / sizeof names[0] ? names[cursor] : "default");
+        return;
+    }
     apply_cursor(w);
 }
 
@@ -657,6 +676,11 @@ static const struct wl_data_source_listener source_listener = {
 };
 
 bool win_copy(Win *w, const char *text) {
+    if (w->embedded) {
+        if (!text || strlen(text) >= WIN_COPY_MAX || strlen(text) >= EMBED_TEXT_MAX) return false;
+        embed_say(w, EM_COPY, text);
+        return true;
+    }
     if (!w->data_manager || !w->data_device || !text || strlen(text) >= WIN_COPY_MAX) return false;
     struct wl_data_source *src = wl_data_device_manager_create_data_source(w->data_manager);
     if (!src) return false;
@@ -744,6 +768,17 @@ static char *uri_list_paths(const char *text, size_t len, bool gnome, bool *cut)
 }
 
 bool win_paste(Win *w, char *out, size_t size) {
+    if (w->embedded) {   /* what the host sent before the key: one line, the ends trimmed, as below */
+        size_t n = strlen(w->embed_clip);
+        if (n == 0 || n >= size) return false;
+        memcpy(out, w->embed_clip, n + 1);
+        for (size_t i = 0; i < n; i++)
+            if (out[i] == '\n' || out[i] == '\r' || out[i] == '\t') out[i] = ' ';
+        while (n > 0 && out[n - 1] == ' ') out[--n] = '\0';
+        size_t lead = strspn(out, " ");
+        memmove(out, out + lead, n - lead + 1);
+        return out[0] != '\0';
+    }
     if (w->copy_source) {   /* ours: this window could not answer its own request while it waits */
         size_t n = strlen(w->copy_text);
         if (n == 0 || n >= size) return false;
@@ -1368,6 +1403,12 @@ void win_set_input(Win *w, bool takes_input) {
 
 void win_destroy(Win *w) {
     if (!w) return;
+    if (w->embedded) {
+        explicit_bzero(w->embed_clip, sizeof(w->embed_clip));
+        close(w->embed_fd);
+        free(w);
+        return;
+    }
     if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
     if (w->xsurface) xdg_surface_destroy(w->xsurface);
     if (w->layer) zwlr_layer_surface_v1_destroy(w->layer);
@@ -1407,9 +1448,12 @@ void win_destroy(Win *w) {
 
 /* ---- the loop ---- */
 
-int win_fd(const Win *w) { return wl_display_get_fd(w->display); }
+int win_fd(const Win *w) { return w->embedded ? w->embed_fd : wl_display_get_fd(w->display); }
+
+static bool embed_read(Win *w);
 
 bool win_prepare(Win *w) {
+    if (w->embedded) return true;
     while (wl_display_prepare_read(w->display) != 0)
         if (wl_display_dispatch_pending(w->display) < 0) return false;
     if (wl_display_flush(w->display) < 0 && errno != EAGAIN) {
@@ -1420,6 +1464,7 @@ bool win_prepare(Win *w) {
 }
 
 bool win_read(Win *w, bool readable) {
+    if (w->embedded) return readable ? embed_read(w) : true;
     if (readable) {
         if (wl_display_read_events(w->display) < 0) return false;
     } else {
@@ -1430,11 +1475,16 @@ bool win_read(Win *w, bool readable) {
 
 bool win_running(const Win *w) { return w->running; }
 void win_close(Win *w) { w->running = false; }
-bool win_ready(const Win *w) { return w->configured; }
-bool win_toplevel(const Win *w) { return w->toplevel != NULL; }
+bool win_ready(const Win *w) { return w->embedded ? w->configured && w->visible : w->configured; }
+bool win_toplevel(const Win *w) { return w->embedded || w->toplevel != NULL; }
 bool win_pointer_in(const Win *w) { return w->pointer_in; }
-bool win_fullscreen(const Win *w) { return w->fullscreen; }
+bool win_fullscreen(const Win *w) { return w->embedded ? w->embed_fullscreen : w->fullscreen; }
 void win_set_fullscreen(Win *w, bool on) {
+    if (w->embedded) {
+        EmbedMsg m = { .type = EM_WANT_FULLSCREEN, .a = on };
+        embed_send(w, &m, -1);
+        return;
+    }
     if (!w->toplevel) return;
     if (on) xdg_toplevel_set_fullscreen(w->toplevel, NULL);
     else xdg_toplevel_unset_fullscreen(w->toplevel);
@@ -1462,7 +1512,10 @@ static const struct wl_buffer_listener buffer_listener = { .release = buffer_rel
 /* The buffer and its context go together: win_end finds the buffer from the context. */
 static const cairo_user_data_key_t shot_key;
 
+static cairo_t *embed_begin(Win *w);
+
 cairo_t *win_begin(Win *w) {
+    if (w->embedded) return embed_begin(w);
     int pw = w->width * w->scale, ph = w->height * w->scale;
     int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, pw);
     size_t size = (size_t)stride * (size_t)ph;
@@ -1499,7 +1552,13 @@ cairo_t *win_begin(Win *w) {
     return cr;
 }
 
+static void embed_end(Win *w, cairo_t *cr);
+
 void win_end(Win *w, cairo_t *cr) {
+    if (w->embedded) {
+        embed_end(w, cr);
+        return;
+    }
     Shot *shot = cairo_get_user_data(cr, &shot_key);
     cairo_surface_flush(cairo_get_target(cr));
     cairo_destroy(cr);
@@ -1507,4 +1566,188 @@ void win_end(Win *w, cairo_t *cr) {
     wl_surface_attach(w->surface, shot->buffer, 0, 0);
     wl_surface_damage_buffer(w->surface, 0, 0, w->width * w->scale, w->height * w->scale);
     wl_surface_commit(w->surface);
+}
+
+/* ---- inside another program ---- */
+
+/* The window of a program that a host shows in a place of its own (pacweb's tabs): no Wayland here. The host sends the size and the input over `fd`
+ * (embed_proto.h); what is drawn goes back as a shared-memory frame. */
+
+static bool embed_send(Win *w, const EmbedMsg *m, int fd) {
+    struct iovec iov = { (void *)m, sizeof *m };
+    union { struct cmsghdr align; char buf[CMSG_SPACE(sizeof(int))]; } control;
+    struct msghdr msg = { 0 };
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    if (fd >= 0) {
+        memset(&control, 0, sizeof control);
+        msg.msg_control = control.buf;
+        msg.msg_controllen = sizeof control.buf;
+        struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(c), &fd, sizeof(int));
+    }
+    ssize_t n;
+    do n = sendmsg(w->embed_fd, &msg, MSG_NOSIGNAL | MSG_DONTWAIT);
+    while (n < 0 && errno == EINTR);
+    return n == (ssize_t)sizeof *m;   /* a host that does not keep up loses this one: a frame is soon followed by another */
+}
+
+static void embed_say(Win *w, EmbedType type, const char *text) {
+    EmbedMsg m = { .type = type };
+    snprintf(m.text, sizeof m.text, "%s", text ? text : "");
+    embed_send(w, &m, -1);
+}
+
+static bool in_range(int v, int lo, int hi) { return v >= lo && v <= hi; }
+
+static void embed_handle(Win *w, EmbedMsg *m) {
+    m->text[sizeof m->text - 1] = '\0';
+    switch (m->type) {
+    case EM_SIZE:
+        if (!in_range(m->a, 1, EMBED_SIZE_MAX) || !in_range(m->b, 1, EMBED_SIZE_MAX) || !in_range(m->c, 1, 4)) return;
+        w->width = m->a;
+        w->height = m->b;
+        w->scale = m->c;
+        w->configured = true;
+        if (w->handlers.redraw) w->handlers.redraw(w->data);
+        break;
+    case EM_KEY:
+        w->embed_held = (unsigned)m->b & (FIELD_CTRL | FIELD_ALT | FIELD_LOGO | FIELD_SHIFT);
+        if (w->handlers.key) w->handlers.key(w->data, (uint32_t)m->a, utf8_plain(m->text, strlen(m->text)) ? m->text : "", w->embed_held);
+        break;
+    case EM_POINTER:
+        if (!in_range(m->a, 0, 3)) return;
+        w->px = m->x;
+        w->py = m->y;
+        w->pointer_in = true;
+        if (w->handlers.pointer) w->handlers.pointer(w->data, m->x, m->y, m->a);
+        break;
+    case EM_LEAVE:
+        w->pointer_in = false;
+        if (w->handlers.pointer_leave) w->handlers.pointer_leave(w->data);
+        break;
+    case EM_SCROLL:
+        if (w->handlers.scroll) w->handlers.scroll(w->data, m->y);
+        break;
+    case EM_VISIBLE:
+        w->visible = m->a != 0;
+        if (w->visible && w->handlers.redraw) w->handlers.redraw(w->data);
+        break;
+    case EM_CLIPBOARD:
+        snprintf(w->embed_clip, sizeof w->embed_clip, "%s", m->text);
+        break;
+    case EM_FULLSCREEN:
+        w->embed_fullscreen = m->a != 0;
+        if (w->handlers.redraw) w->handlers.redraw(w->data);
+        break;
+    case EM_CLOSE:
+        w->running = false;
+        break;
+    default:   /* EM_FOCUS and what is not known: nothing to do */
+        break;
+    }
+}
+
+static bool embed_read(Win *w) {
+    for (;;) {
+        EmbedMsg m;
+        ssize_t n = recv(w->embed_fd, &m, sizeof m, MSG_DONTWAIT);
+        if (n == (ssize_t)sizeof m) {
+            embed_handle(w, &m);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
+        w->running = false;   /* the host is gone (0), or sent what is not a message */
+        return false;
+    }
+}
+
+Win *win_create_embedded(int fd, const WinHandlers *handlers, void *data) {
+    struct stat st;
+    if (fd < 0 || !handlers || fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode)) return NULL;   /* a descriptor that is not the host's socket would spin the loop */
+    Win *w = calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->handlers = *handlers;
+    w->data = data;
+    w->embedded = true;
+    w->embed_fd = fd;
+    w->scale = 1;
+    w->repeat_due = REPEAT_NONE;
+    w->running = true;
+    /* The host knows no screen to ask: the size of the text is the default one (the kit's own scale for a screen of unknown size). */
+    if (w->handlers.scale) w->handlers.scale(w->data, 0, PAC_DPI_DEFAULT / 25.4, 0);
+    embed_say(w, EM_TITLE, app_name);
+    return w;
+}
+
+int win_embed_arg(int *argc, char **argv) {
+    for (int i = 1; i < *argc; i++) {
+        if (strncmp(argv[i], "--embed=", 8) != 0) continue;
+        char *end;
+        long fd = strtol(argv[i] + 8, &end, 10);
+        for (int j = i; j < *argc; j++) argv[j] = argv[j + 1];   /* argv[*argc] is NULL: moved too */
+        --*argc;
+        return *end == '\0' && fd >= 3 && fd < 1024 ? (int)fd : -1;
+    }
+    return -1;
+}
+
+bool win_embedded(const Win *w) { return w->embedded; }
+
+void win_set_title(Win *w, const char *title) {
+    if (w->embedded) embed_say(w, EM_TITLE, title);
+    else if (w->toplevel && title) xdg_toplevel_set_title(w->toplevel, title);
+}
+
+void win_set_address(Win *w, const char *address) {
+    if (w->embedded) embed_say(w, EM_ADDRESS, address);
+}
+
+bool win_open_address(Win *w, const char *address) {
+    if (!w->embedded || !address || strlen(address) >= EMBED_TEXT_MAX) return false;
+    embed_say(w, EM_OPEN, address);
+    return true;
+}
+
+typedef struct {
+    int fd;
+    void *data;
+    size_t size;
+    int pw, ph, stride;
+} EmbedShot;
+
+static const cairo_user_data_key_t embed_shot_key;
+
+static cairo_t *embed_begin(Win *w) {
+    EmbedShot *shot = calloc(1, sizeof(*shot));
+    if (!shot) return NULL;
+    shot->pw = w->width * w->scale;
+    shot->ph = w->height * w->scale;
+    shot->stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, shot->pw);
+    shot->size = (size_t)shot->stride * (size_t)shot->ph;
+    shot->fd = memfd_create(app_name, MFD_CLOEXEC);
+    if (shot->fd < 0) { free(shot); return NULL; }
+    shot->data = ftruncate(shot->fd, (off_t)shot->size) == 0 ? mmap(NULL, shot->size, PROT_READ | PROT_WRITE, MAP_SHARED, shot->fd, 0) : MAP_FAILED;
+    if (shot->data == MAP_FAILED) { close(shot->fd); free(shot); return NULL; }
+    cairo_surface_t *surface = cairo_image_surface_create_for_data(shot->data, CAIRO_FORMAT_ARGB32, shot->pw, shot->ph, shot->stride);
+    cairo_t *cr = cairo_create(surface);
+    cairo_surface_destroy(surface);
+    cairo_set_user_data(cr, &embed_shot_key, shot, NULL);
+    cairo_scale(cr, w->scale, w->scale);
+    return cr;
+}
+
+static void embed_end(Win *w, cairo_t *cr) {
+    EmbedShot *shot = cairo_get_user_data(cr, &embed_shot_key);
+    cairo_surface_flush(cairo_get_target(cr));
+    cairo_destroy(cr);
+    EmbedMsg m = { .type = EM_FRAME, .a = shot->pw, .b = shot->ph, .c = shot->stride, .d = w->scale };
+    embed_send(w, &m, shot->fd);   /* the host has its own reference to the memory once it has the descriptor */
+    munmap(shot->data, shot->size);
+    close(shot->fd);
+    free(shot);
 }

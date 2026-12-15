@@ -227,18 +227,20 @@ static hb_buffer_t *buffer;
 static Shaper *shaper_for(FT_Face face) {
     for (int i = 0; i < shaper_count; i++)
         if (shapers[i].face == face) return &shapers[i];
-    if (shaper_count == PAC_TEXT_FONTS_MAX || face->units_per_EM <= 0) return NULL;
+    if (shaper_count == PAC_TEXT_FONTS_MAX) return NULL;
     hb_face_t *hb_face = hb_ft_face_create_referenced(face);
     if (!hb_face) return NULL;
-    hb_font_t *font = hb_font_create(hb_face);
+    /* A font of bitmaps only (Noto Color Emoji) is not scalable for FreeType, which then says 0; its head table says what its advances are in. */
+    int upem = face->units_per_EM > 0 ? face->units_per_EM : (int)hb_face_get_upem(hb_face);
+    hb_font_t *font = upem > 0 ? hb_font_create(hb_face) : NULL;
     hb_face_destroy(hb_face);
     if (!font) return NULL;
     /* One unit of the font is one unit of the scale, so the advances come back in font units. */
-    hb_font_set_scale(font, face->units_per_EM, face->units_per_EM);
+    hb_font_set_scale(font, upem, upem);
     Shaper *s = &shapers[shaper_count++];
     s->face = face;
     s->font = font;
-    s->upem = face->units_per_EM;
+    s->upem = upem;
     return s;
 }
 
@@ -434,8 +436,13 @@ bool pac_text_layout(const PacTextOptions *o, const char *utf8, PacTextLine *out
         if (!face) face = o->fallback;
         FT_UInt glyph = FT_Get_Char_Index(face, cp);
         double advance = 0;
-        if (face->units_per_EM > 0 && FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) == 0)
-            advance = (double)face->glyph->metrics.horiAdvance / face->units_per_EM;
+        if (face->units_per_EM > 0) {
+            if (FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) == 0)
+                advance = (double)face->glyph->metrics.horiAdvance / face->units_per_EM;
+        } else if (face->num_fixed_sizes > 0 && FT_Select_Size(face, 0) == 0 && face->size->metrics.x_ppem > 0 &&
+                   FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT) == 0) {   /* bitmaps only (colour emoji): its one size, in pixels of 26.6 */
+            advance = (double)face->glyph->metrics.horiAdvance / 64.0 / face->size->metrics.x_ppem;
+        }
         if (out->count < PAC_TEXT_GLYPHS_MAX) {
             out->glyphs[out->count++] = (PacTextGlyph){ face, glyph, pen, 0, pen, advance, (uint16_t)n, 0 };
         }
